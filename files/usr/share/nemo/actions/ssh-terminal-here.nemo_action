@@ -1,0 +1,12 @@
+[Nemo Action]
+Name=Open SSH Terminal Here
+Name[vi]=Mở terminal SSH tại đây
+Comment=Connect to this directory on the remote server using SSH
+Exec=<nemo-ssh-terminal.py %U>
+Quote=double
+Icon-Name=utilities-terminal
+Selection=none
+Extensions=any;
+UriScheme=sftp
+Dependencies=ssh;python3;
+Terminal=false
