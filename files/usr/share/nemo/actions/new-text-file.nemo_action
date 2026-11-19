@@ -1,0 +1,11 @@
+[Nemo Action]
+Name=New Text File
+Name[vi]=Tạo file văn bản (.txt)
+Comment=Create an empty .txt file in this folder
+Exec=<nemo-new-text-file.py %U>
+Quote=double
+Icon-Name=text-x-generic
+Selection=none
+Extensions=any;
+Dependencies=python3;
+Terminal=false
