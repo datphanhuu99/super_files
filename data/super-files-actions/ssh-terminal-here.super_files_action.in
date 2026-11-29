@@ -1,0 +1,11 @@
+[Super Files Action]
+Name=Open SSH Terminal Here
+Comment=Connect to this directory on the remote server using SSH
+Exec=<super-files-ssh-terminal.py %U>
+Quote=double
+Icon-Name=utilities-terminal
+Selection=none
+Extensions=any;
+UriScheme=sftp
+Dependencies=ssh;python3;
+Terminal=false

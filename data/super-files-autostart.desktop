@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Super Files
+Comment=Start Super Files desktop at log in
+Exec=super-files-desktop
+OnlyShowIn=X-Cinnamon;
+AutostartCondition=GSettings org.superfiles.desktop show-desktop-icons
+X-GNOME-AutoRestart=true
+NoDisplay=true

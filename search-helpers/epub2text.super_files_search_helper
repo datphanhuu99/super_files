@@ -1,0 +1,5 @@
+[Super Files Search Helper]
+TryExec=unzip;html2text;super-files-epub2text;
+Exec=super-files-epub2text %s
+MimeType=application/epub+zip;
+Priority=100

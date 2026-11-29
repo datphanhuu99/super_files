@@ -1,0 +1,13 @@
+README for super-files/libsuper-files-private
+
+This library, libsuper-files-private, is totally private to super-files.
+
+If you are writing a super-files component, you should not use this
+library or link with it.  The code in here is internal to super-files
+and not available for public consumption.
+
+If you think that there is something interesting in this library that
+you would like to use in a third party component, please send mail to
+the super-files mailing list at:
+
+nemo-list@gnome.org

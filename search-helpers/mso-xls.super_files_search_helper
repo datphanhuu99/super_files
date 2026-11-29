@@ -1,0 +1,5 @@
+[Super Files Search Helper]
+TryExec=super-files-xls-to-txt;
+Exec=super-files-xls-to-txt %s
+MimeType=application/vnd.ms-excel;
+Priority=100

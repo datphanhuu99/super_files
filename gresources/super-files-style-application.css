@@ -1,0 +1,71 @@
+/* Desktop text stuff */
+
+.super-files-window.super-files-desktop-window notebook,
+.super-files-window.super-files-desktop-window paned {
+	background-color: transparent;
+}
+
+.super-files-desktop-window,
+.super-files-desktop-window:backdrop
+{
+    box-shadow: none;
+}
+
+SuperFilesDesktopWindow GtkPaned {
+    background-color: transparent;
+}
+
+.super-files-canvas-item {
+    border-radius: 3px;
+}
+
+.super-files-desktop {
+    -SuperFilesIconContainer-activate-prelight-icon-label: true;
+}
+
+.super-files-desktop.super-files-canvas-item {
+    color: #eeeeee;
+    text-shadow: 1px 1px alpha(black, 0.8);
+}
+
+.super-files-desktop.super-files-canvas-item:hover {
+    background-color: alpha(black, 0.5);
+    background-image: none;
+    text-shadow: none;
+}
+
+.super-files-desktop.super-files-canvas-item:selected {
+    background-color: alpha(@theme_selected_bg_color, 0.8);
+    background-image: none;
+    text-shadow: none;
+    color: #f5f5f5;
+}
+
+/* EelEditableLabel (icon labels) */
+.super-files-desktop.view .entry,
+.super-files-desktop.view .entry:active,
+.super-files-desktop.view .entry:focus,
+.super-files-desktop.view .entry:backdrop {
+    border-image: none;
+    border-style: solid;
+    border-width: 1px;
+    border-color: #000000;
+    border-radius: 3px;
+    color: #000000;
+    caret-color: #000000;
+    text-shadow: none;
+    background-image: -gtk-gradient(linear,
+                                    left top, left bottom,
+                                    from       (shade(rgba(255,255,255,1), 0.86)),
+                                    color-stop (0.15, shade(rgba(255,255,255,1), 0.96)),
+                                    color-stop (0.50, shade(rgba(255,255,255,1), 0.98)),
+                                    to         (shade(rgba(255,255,255,1), 1.00)));
+}
+
+.super-files-desktop.view .entry:selected,
+.super-files-desktop.view .entry:focus:selected,
+.super-files-desktop.view .entry:backdrop:selected {
+    background-color: @theme_selected_bg_color;
+    color: @theme_selected_fg_color;
+    text-shadow: none;
+}

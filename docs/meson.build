@@ -1,8 +1,8 @@
 
 install_man(
-  'nemo.1',
-  'nemo-desktop.1',
-  'nemo-connect-server.1',
+  'super-files.1',
+  'super-files-desktop.1',
+  'super-files-connect-server.1',
 )
 
 if gtkdoc_enabled
@@ -14,6 +14,6 @@ extraMans = [
   'dnd.txt',
   'key_mouse_navigation.txt',
   'load-states.dia',
-  'nemo-io.txt',
+  'super-files-io.txt',
   'style-guide.html',
 ]

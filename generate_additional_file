@@ -2,11 +2,11 @@
 
 import os
 
-os.chdir("data/nemo-actions/")
+os.chdir("data/super-files-actions/")
 os.system("./merge_action_strings")
 os.chdir("../..")
 
-DOMAIN = "nemo"
+DOMAIN = "super-files"
 PATH = "/usr/share/locale"
 
 import os, gettext, sys
@@ -18,7 +18,7 @@ gettext.install(DOMAIN, PATH)
 prefix = """[Desktop Entry]
 """
 
-suffix = """Exec=nemo %U
+suffix = """Exec=super-files %U
 Icon=system-file-manager
 # Translators: these are keywords of the file manager
 Keywords=folders;filesystem;explorer;
@@ -30,29 +30,29 @@ MimeType=inode/directory;application/x-gnome-saved-search;
 Actions=open-home;open-computer;open-trash;
 """
 
-additionalfiles.generate(DOMAIN, PATH, "data/nemo.desktop", prefix, _("Files"), _("Access and organize files"), suffix)
+additionalfiles.generate(DOMAIN, PATH, "data/super-files.desktop", prefix, _("Files"), _("Access and organize files"), suffix)
 
 
 prefix = """
 [Desktop Action open-home]
 """
-suffix = """Exec=nemo %U
+suffix = """Exec=super-files %U
 """
-additionalfiles.generate(DOMAIN, PATH, "data/nemo.desktop", prefix, _("Home"), None, suffix, append=True)
+additionalfiles.generate(DOMAIN, PATH, "data/super-files.desktop", prefix, _("Home"), None, suffix, append=True)
 
 prefix = """
 [Desktop Action open-computer]
 """
-suffix = """Exec=nemo computer:///
+suffix = """Exec=super-files computer:///
 """
-additionalfiles.generate(DOMAIN, PATH, "data/nemo.desktop", prefix, _("Computer"), None, suffix, append=True)
+additionalfiles.generate(DOMAIN, PATH, "data/super-files.desktop", prefix, _("Computer"), None, suffix, append=True)
 
 prefix = """
 [Desktop Action open-trash]
 """
-suffix = """Exec=nemo trash:///
+suffix = """Exec=super-files trash:///
 """
-additionalfiles.generate(DOMAIN, PATH, "data/nemo.desktop", prefix, _("Trash"), None, suffix, append=True)
+additionalfiles.generate(DOMAIN, PATH, "data/super-files.desktop", prefix, _("Trash"), None, suffix, append=True)
 
 
-additionalfiles.generate_mime_file(DOMAIN, PATH, "data/nemo.xml.in", "data/nemo.xml")
+additionalfiles.generate_mime_file(DOMAIN, PATH, "data/super-files.xml.in", "data/super-files.xml")

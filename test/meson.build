@@ -1,42 +1,57 @@
 
 python3 = find_program('python3')
+test('Icons and folder size settings test', python3,
+  args: [files('test_super_files_icons_and_sizes.py')],
+)
+
+test('Folder sizes test',
+  executable('test-super-files-folder-sizes',
+    ['test-super-files-folder-sizes.c'],
+    include_directories: [rootInclude],
+    dependencies: [gtk, super_files_private],
+  ),
+)
 test('SSH Terminal test', python3,
-  args: [files('test_nemo_ssh_terminal.py')],
+  args: [files('test_super_files_ssh_terminal.py')],
+)
+
+test('SSH Save Host test', python3,
+  args: [files('test_super_files_ssh_save_host.py')],
 )
 
 test('Search Engine test',
-  executable('test-nemo-search-engine',
-    [ 'test-nemo-search-engine.c' ],
+  executable('test-super-files-search-engine',
+    [ 'test-super-files-search-engine.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
+    dependencies: [ gtk, super_files_private ],
   ),
   args: []
 )
 
 test('Directory Async test',
-  executable('test-nemo-directory-async',
-    [ 'test-nemo-directory-async.c' ],
+  executable('test-super-files-directory-async',
+    [ 'test-super-files-directory-async.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
+    dependencies: [ gtk, super_files_private ],
   ),
   args: []
 )
 
 test('Copy test',
-  executable('test-nemo-copy',
+  executable('test-super-files-copy',
     [ 'test-copy.c', 'test.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
-    c_args: nemo_definitions,
+    dependencies: [ gtk, super_files_private ],
+    c_args: super_files_definitions,
   ),
   args: []
 )
 
 test('Content Search test',
-  executable('test-nemo-search-content',
-    [ 'test-nemo-search-content.c' ],
+  executable('test-super-files-search-content',
+    [ 'test-super-files-search-content.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private ],
+    dependencies: [ gtk, super_files_private ],
   ),
   args: []
 )

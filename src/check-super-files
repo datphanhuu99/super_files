@@ -1,0 +1,2 @@
+#!/bin/sh
+./super-files --check --g-fatal-warnings
