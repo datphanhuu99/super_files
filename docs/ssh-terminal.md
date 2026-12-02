@@ -15,19 +15,19 @@ and a terminal supported by GIO. It appears
 only in SFTP locations, for the background or one selected directory.
 The existing **Open in Terminal** action is unchanged.
 
-## Install without rebuilding Nemo
+## Install without rebuilding Super Files
 
 From the repository root, copy the helper and both actions into the user's
-Nemo actions directory:
+Super Files actions directory:
 
 ```sh
-mkdir -p ~/.local/share/nemo/actions
-install -m 755 files/usr/share/nemo/actions/nemo-ssh-terminal.py ~/.local/share/nemo/actions/
-install -m 644 files/usr/share/nemo/actions/ssh-terminal-here.nemo_action files/usr/share/nemo/actions/ssh-terminal-folder.nemo_action ~/.local/share/nemo/actions/
+mkdir -p ~/.local/share/super-files/actions
+install -m 755 files/usr/share/super-files/actions/super-files-ssh-terminal.py ~/.local/share/super-files/actions/
+install -m 644 files/usr/share/super-files/actions/ssh-terminal-here.super_files_action files/usr/share/super-files/actions/ssh-terminal-folder.super_files_action ~/.local/share/super-files/actions/
 ```
 
-For a custom `XDG_DATA_HOME`, use `$XDG_DATA_HOME/nemo/actions` instead.
-Nemo normally detects new actions automatically. If the action is absent,
+For a custom `XDG_DATA_HOME`, use `$XDG_DATA_HOME/super-files/actions` instead.
+Super Files normally detects new actions automatically. If the action is absent,
 check **Edit → Plugins → Actions** and enable it.
 
 Normal package installation includes these files through `files/meson.build`.
@@ -35,7 +35,7 @@ Normal package installation includes these files through `files/meson.build`.
 ## Verification
 
 ```sh
-/usr/bin/python3 -m unittest discover -s test -p test_nemo_ssh_terminal.py
+/usr/bin/python3 -m unittest discover -s test -p test_super_files_ssh_terminal.py
 ```
 
 PyGObject enables the additional GIO/GLib URI expansion test. The remaining

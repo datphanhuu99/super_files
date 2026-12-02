@@ -1,18 +1,18 @@
 # Meson build file
 
 # https://github.com/linuxmint/nemo
-project('nemo', 'c', version : '6.8.4', meson_version : '>=0.64.0')
+project('super-files', 'c', version : '6.8.4', meson_version : '>=0.64.0')
 
 # 1. If the library code has changed at all since last release, then increment revision.
 # 2. If any interfaces have been added, then increment current and set revision to 0.
 # Interface break is not allowed.
-nemo_extension_current  = 5
-nemo_extension_revision = 0
+super_files_extension_current  = 5
+super_files_extension_revision = 0
 
 # We need to decrement current by one in the calculation of the age because
 # the library was started with version "1:0:0" instead of "0:0:0"
-NEMO_EXTENSION_VERSION_INFO = '@0@:@1@:@2@'.format(
-  nemo_extension_current, nemo_extension_revision, nemo_extension_current - 1
+SUPER_FILES_EXTENSION_VERSION_INFO = '@0@:@1@:@2@'.format(
+  super_files_extension_current, super_files_extension_revision, super_files_extension_current - 1
 )
 
 ################################################################################
@@ -162,7 +162,7 @@ pango = dependency('pango', version: '>=1.44.0')
 enableEmptyView = get_option('empty_view')
 conf.set10('ENABLE_EMPTY_VIEW', enableEmptyView)
 
-conf.set_quoted('GETTEXT_PACKAGE', 'nemo')
+conf.set_quoted('GETTEXT_PACKAGE', 'super-files')
 conf.set_quoted('LOCALE_DIR',  join_paths(get_option('prefix'), get_option('localedir')))
 conf.set_quoted('LOCALEDIR',   join_paths(get_option('prefix'), get_option('localedir')))
 conf.set('ENABLE_NLS', cc.has_header('libintl.h'))
@@ -178,16 +178,16 @@ configure_file(
 ################################################################################
 
 rootInclude = include_directories('.')
-nemoDataPath      = join_paths(get_option('prefix'), get_option('datadir'), 'nemo')
+superFilesDataPath      = join_paths(get_option('prefix'), get_option('datadir'), 'super-files')
 libExecPath       = join_paths(get_option('prefix'), get_option('libexecdir'))
 # Keep this constant, in case some extensions are behind in being updated...
-nemoExtensionPath = join_paths(get_option('prefix'), get_option('libdir'), 'nemo', 'extensions-3.0')
+superFilesExtensionPath = join_paths(get_option('prefix'), get_option('libdir'), 'super-files', 'extensions-3.0')
 
-nemo_definitions =  [
-  '-DNEMO_DATADIR="@0@"'.format(nemoDataPath),
-  '-DNEMO_EXTENSIONDIR="@0@"'.format(nemoExtensionPath),
+super_files_definitions =  [
+  '-DSUPER_FILES_DATADIR="@0@"'.format(superFilesDataPath),
+  '-DSUPER_FILES_EXTENSIONDIR="@0@"'.format(superFilesExtensionPath),
   '-DLIBEXECDIR="@0@"'.format(libExecPath),
-  '-DG_LOG_DOMAIN="Nemo"'
+  '-DG_LOG_DOMAIN="Super Files"'
 ]
 
 subdir('cut-n-paste-code/libegg')
@@ -195,8 +195,8 @@ subdir('data')
 subdir('eel')
 subdir('files')
 subdir('gresources')
-subdir('libnemo-extension')
-subdir('libnemo-private')
+subdir('libsuper-files-extension')
+subdir('libsuper-files-private')
 # subdir('po')
 subdir('src')
 subdir('search-helpers')
@@ -225,8 +225,8 @@ message('\n'.join(['',
 '    Wayland support:        @0@'.format(cc.has_header('gdk/gdkwayland.h', dependencies: gtk)),
 '    gtk-layer-shell:        @0@'.format(gtk_layer_shell_enabled),
 '',
-'    nemo-extension documentation: @0@'.format(gtkdoc_enabled),
-'    nemo-extension introspection: @0@'.format(true),
+'    super-files-extension documentation: @0@'.format(gtkdoc_enabled),
+'    super-files-extension introspection: @0@'.format(true),
 '',
 '    debugging support:      @0@'.format(buildtype),
 '    perf profiling support: @0@'.format(buildtype == 'debug'),

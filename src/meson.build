@@ -1,176 +1,177 @@
 dbusBuiltSources = gnome.gdbus_codegen(
-  'nemo-freedesktop-generated',
+  'super-files-freedesktop-generated',
   join_paths(meson.project_source_root(), 'data', 'freedesktop-dbus-interfaces.xml'),
   interface_prefix: 'org.freedesktop.',
-  namespace: 'NemoFreedesktop',
+  namespace: 'SuperFilesFreedesktop',
   object_manager: true
 )
 
-nemoBuiltSources = gnome.gdbus_codegen(
-  'nemo-cinnamon-dbus',
+superFilesBuiltSources = gnome.gdbus_codegen(
+  'super-files-cinnamon-dbus',
   join_paths(meson.project_source_root(), 'data', 'org.Cinnamon.xml'),
   interface_prefix: 'org.',
-  namespace: 'Nemo',
+  namespace: 'SuperFiles',
   object_manager: true
 )
 
-nemoCommon_sources = [
+superFilesCommon_sources = [
   dbusBuiltSources,
-  nemoBuiltSources,
-  'nemo-action-config-widget.c',
-  'nemo-application.c',
-  'nemo-blank-desktop-window.c',
-  'nemo-bookmark-list.c',
-  'nemo-bookmarks-window.c',
-  'nemo-config-base-widget.c',
-  'nemo-connect-server-dialog-nonmain.c',
-  'nemo-connect-server-dialog.c',
-  'nemo-connect-server-operation.c',
-  'nemo-desktop-icon-grid-view.c',
-  'nemo-desktop-item-properties.c',
-  'nemo-desktop-manager.c',
-  'nemo-desktop-overlay.c',
-  'nemo-desktop-window.c',
-  'nemo-error-reporting.c',
-  'nemo-extension-config-widget.c',
-  'nemo-file-management-properties.c',
-  'nemo-filter-bar.c',
-  'nemo-floating-bar.c',
-  'nemo-freedesktop-dbus.c',
-  'nemo-icon-view-container.c',
-  'nemo-icon-view-grid-container.c',
-  'nemo-icon-view.c',
-  'nemo-image-properties-page.c',
-  'nemo-interesting-folder-bar.c',
-  'nemo-list-model.c',
-  'nemo-list-view.c',
-  'nemo-location-bar.c',
-  'nemo-location-entry.c',
-  'nemo-mime-actions.c',
-  'nemo-navigation-action.c',
-  'nemo-navigation-state.c',
-  'nemo-notebook.c',
-  'nemo-pathbar.c',
-  'nemo-places-sidebar.c',
-  'nemo-plugin-manager.c',
-  'nemo-previewer.c',
-  'nemo-preview-pane.c',
-  'nemo-progress-info-widget.c',
-  'nemo-progress-ui-handler.c',
-  'nemo-properties-window.c',
-  'nemo-query-editor.c',
-  'nemo-template-config-widget.c',
-  'nemo-self-check-functions.c',
-  'nemo-statusbar.c',
-  'nemo-thumbnail-problem-bar.c',
-  'nemo-toolbar.c',
-  'nemo-trash-bar.c',
-  'nemo-tree-sidebar-model.c',
-  'nemo-tree-sidebar.c',
-  'nemo-view-dnd.c',
-  'nemo-view-factory.c',
-  'nemo-view.c',
-  'nemo-window-bookmarks.c',
-  'nemo-window-manage-views.c',
-  'nemo-window-menus.c',
-  'nemo-window-pane.c',
-  'nemo-window-slot-dnd.c',
-  'nemo-window-slot.c',
-  'nemo-window.c',
-  'nemo-x-content-bar.c',
+  superFilesBuiltSources,
+  'super-files-action-config-widget.c',
+  'super-files-application.c',
+  'super-files-blank-desktop-window.c',
+  'super-files-bookmark-list.c',
+  'super-files-bookmarks-window.c',
+  'super-files-config-base-widget.c',
+  'super-files-connect-server-dialog-nonmain.c',
+  'super-files-connect-server-dialog.c',
+  'super-files-connect-server-operation.c',
+  'super-files-desktop-icon-grid-view.c',
+  'super-files-desktop-item-properties.c',
+  'super-files-desktop-manager.c',
+  'super-files-desktop-overlay.c',
+  'super-files-desktop-window.c',
+  'super-files-error-reporting.c',
+  'super-files-extension-config-widget.c',
+  'super-files-file-management-properties.c',
+  'super-files-filter-bar.c',
+  'super-files-floating-bar.c',
+  'super-files-freedesktop-dbus.c',
+  'super-files-icon-view-container.c',
+  'super-files-icon-chooser.c',
+  'super-files-icon-view-grid-container.c',
+  'super-files-icon-view.c',
+  'super-files-image-properties-page.c',
+  'super-files-interesting-folder-bar.c',
+  'super-files-list-model.c',
+  'super-files-list-view.c',
+  'super-files-location-bar.c',
+  'super-files-location-entry.c',
+  'super-files-mime-actions.c',
+  'super-files-navigation-action.c',
+  'super-files-navigation-state.c',
+  'super-files-notebook.c',
+  'super-files-pathbar.c',
+  'super-files-places-sidebar.c',
+  'super-files-plugin-manager.c',
+  'super-files-previewer.c',
+  'super-files-preview-pane.c',
+  'super-files-progress-info-widget.c',
+  'super-files-progress-ui-handler.c',
+  'super-files-properties-window.c',
+  'super-files-query-editor.c',
+  'super-files-template-config-widget.c',
+  'super-files-self-check-functions.c',
+  'super-files-statusbar.c',
+  'super-files-thumbnail-problem-bar.c',
+  'super-files-toolbar.c',
+  'super-files-trash-bar.c',
+  'super-files-tree-sidebar-model.c',
+  'super-files-tree-sidebar.c',
+  'super-files-view-dnd.c',
+  'super-files-view-factory.c',
+  'super-files-view.c',
+  'super-files-window-bookmarks.c',
+  'super-files-window-manage-views.c',
+  'super-files-window-menus.c',
+  'super-files-window-pane.c',
+  'super-files-window-slot-dnd.c',
+  'super-files-window-slot.c',
+  'super-files-window.c',
+  'super-files-x-content-bar.c',
 ]
 
-nemoWindow_sources = [
-  'nemo-main-application.c',
-  'nemo-main.c',
+superFilesWindow_sources = [
+  'super-files-main-application.c',
+  'super-files-main.c',
 ]
-nemoWindow_headers = [
-  'nemo-main-application.h',
+superFilesWindow_headers = [
+  'super-files-main-application.h',
 ]
 
-nemoDesktop_sources = [
-  'nemo-desktop-application.c',
-  'nemo-desktop-icon-view.c',
-  'nemo-desktop-main.c',
+superFilesDesktop_sources = [
+  'super-files-desktop-application.c',
+  'super-files-desktop-icon-view.c',
+  'super-files-desktop-main.c',
 ]
-nemoDesktop_headers = [
-  'nemo-desktop-application.h',
-  'nemo-desktop-overlay.h',
-  'nemo-desktop-icon-view.h',
+superFilesDesktop_headers = [
+  'super-files-desktop-application.h',
+  'super-files-desktop-overlay.h',
+  'super-files-desktop-icon-view.h',
 ]
 
 
 if enableEmptyView
-  nemoCommon_sources += 'nemo-empty-view.c'
+  superFilesCommon_sources += 'super-files-empty-view.c'
 endif
 
-nemo_deps = [ cinnamon, gail, glib, gtk, math,
-  egg, nemo_extension, nemo_private, xapp ]
+super_files_deps = [ cinnamon, gail, glib, gtk, math,
+  egg, super_files_extension, super_files_private, xapp ]
 
 if exempi_enabled
-  nemo_deps += exempi
+  super_files_deps += exempi
 endif
 
 if libexif_enabled
-  nemo_deps += libexif
+  super_files_deps += libexif
 endif
 
 if gtk_layer_shell_enabled
-  nemo_deps += gtk_layer_shell
-  nemo_deps += wayland_client
+  super_files_deps += gtk_layer_shell
+  super_files_deps += wayland_client
 endif
 
-nemo = executable('nemo',
-  nemoCommon_sources + nemoWindow_sources,
+super_files = executable('super-files',
+  superFilesCommon_sources + superFilesWindow_sources,
   include_directories: [ rootInclude ],
-  c_args: nemo_definitions,
-  dependencies: nemo_deps,
+  c_args: super_files_definitions,
+  dependencies: super_files_deps,
   install: true
 )
 
-nemoDesktop = executable('nemo-desktop',
-  nemoCommon_sources + nemoDesktop_sources,
+superFilesDesktop = executable('super-files-desktop',
+  superFilesCommon_sources + superFilesDesktop_sources,
   include_directories: [ rootInclude],
-  c_args: nemo_definitions,
-  dependencies: nemo_deps,
+  c_args: super_files_definitions,
+  dependencies: super_files_deps,
   install: true
 )
 
-nemo_autorun_software = executable('nemo-autorun-software',
-  [ 'nemo-autorun-software.c' ],
+super_files_autorun_software = executable('super-files-autorun-software',
+  [ 'super-files-autorun-software.c' ],
   include_directories: [ rootInclude, ],
-  c_args: nemo_definitions,
-  dependencies: nemo_deps,
+  c_args: super_files_definitions,
+  dependencies: super_files_deps,
   install: true
 )
 
-nemo_connect_server = executable('nemo-connect-server',
+super_files_connect_server = executable('super-files-connect-server',
   [
-    'nemo-bookmark-list.c',
-    'nemo-connect-server-dialog.c',
-    'nemo-connect-server-dialog-main.c',
-    'nemo-connect-server-operation.c'
+    'super-files-bookmark-list.c',
+    'super-files-connect-server-dialog.c',
+    'super-files-connect-server-dialog-main.c',
+    'super-files-connect-server-operation.c'
   ],
   include_directories: [ rootInclude, ],
-  c_args: nemo_definitions,
-  dependencies: nemo_deps,
+  c_args: super_files_definitions,
+  dependencies: super_files_deps,
   install: true
 )
 
-nemo_open_with = executable('nemo-open-with',
-  [ 'nemo-open-with-main.c' ],
+super_files_open_with = executable('super-files-open-with',
+  [ 'super-files-open-with-main.c' ],
   include_directories: [ rootInclude, ],
-  c_args: nemo_definitions,
-  dependencies: nemo_deps,
+  c_args: super_files_definitions,
+  dependencies: super_files_deps,
   install: true
 )
 
 # LibExecs
-nemo_extensions_list = executable('nemo-extensions-list',
-  [ 'nemo-extensions-list.c' ],
+super_files_extensions_list = executable('super-files-extensions-list',
+  [ 'super-files-extensions-list.c' ],
   include_directories: [ rootInclude, ],
-  c_args: nemo_definitions,
-  dependencies: [ nemo_deps ],
+  c_args: super_files_definitions,
+  dependencies: [ super_files_deps ],
   install: true,
   install_dir: libExecPath,
 )

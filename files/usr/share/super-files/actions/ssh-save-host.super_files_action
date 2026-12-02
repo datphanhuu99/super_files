@@ -1,0 +1,13 @@
+[Super Files Action]
+Name=Save This Machine (No Password Next Time)
+Name[vi]=Lưu máy này (không cần nhập lại mật khẩu)
+Comment=Install your SSH key on this server and add it to the sidebar
+Comment[vi]=Cài SSH key lên máy này và thêm vào sidebar
+Exec=<super-files-ssh-save-host.py %U>
+Quote=double
+Icon-Name=xsi-dialog-password-symbolic
+Selection=none
+Extensions=any;
+UriScheme=sftp
+Dependencies=ssh;ssh-copy-id;ssh-keygen;python3;
+Terminal=false

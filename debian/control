@@ -1,4 +1,4 @@
-Source: nemo
+Source: super-files
 Section: misc
 Priority: optional
 Maintainer: Linux Mint <root@linuxmint.com>
@@ -34,51 +34,51 @@ Build-Depends:
 Homepage: http://www.github.com/linuxmint/nemo/
 Standards-Version: 3.9.5
 
-Package: gir1.2-nemo-3.0
+Package: gir1.2-super-files-3.0
 Architecture: any
 Section: introspection
 Depends: ${gir:Depends}, ${misc:Depends}
-Conflicts: gir1.0-nemo-3.0
-Replaces: gir1.0-nemo-3.0
-Description: libraries for nemo components - gir bindings
- Nemo is the official file manager and graphical shell for the
+Conflicts: gir1.0-super-files-3.0
+Replaces: gir1.0-super-files-3.0
+Description: libraries for super-files components - gir bindings
+ Super Files is the official file manager and graphical shell for the
  Cinnamon desktop.
  .
  This package can be used by other packages using the GIRepository format to
  generate dynamic bindings.
 
-Package: libnemo-extension-dev
+Package: libsuper-files-extension-dev
 Architecture: any
 Section: libdevel
 Depends:
- gir1.2-nemo-3.0 (= ${binary:Version}),
+ gir1.2-super-files-3.0 (= ${binary:Version}),
  libglib2.0-dev (>= 2.52.0),
  libgtk-3-dev (>= 3.10),
- libnemo-extension1 (= ${binary:Version}),
+ libsuper-files-extension1 (= ${binary:Version}),
  ${misc:Depends},
-Description: libraries for nemo components - development version
- Nemo is the official file manager and graphical shell for the
+Description: libraries for super-files components - development version
+ Super Files is the official file manager and graphical shell for the
  Cinnamon desktop.
  .
  This package provides the necessary development libraries and include
- files to develop and compile Nemo extensions.
+ files to develop and compile Super Files extensions.
 
-Package: libnemo-extension1
+Package: libsuper-files-extension1
 Architecture: any
 Section: libs
 Multi-Arch: same
 Pre-Depends: ${misc:Pre-Depends}
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Provides: libnemo-extension1a
-Replaces: libnemo-extension1a
-breaks: libnemo-extension1a
-Description: libraries for nemo components - runtime version
- Nemo is the official file manager and graphical shell for the
+Provides: libsuper-files-extension1a
+Replaces: libsuper-files-extension1a
+breaks: libsuper-files-extension1a
+Description: libraries for super-files components - runtime version
+ Super Files is the official file manager and graphical shell for the
  Cinnamon desktop.
  .
- This package contains a few runtime libraries needed by nemo' extensions.
+ This package contains a few runtime libraries needed by super-files' extensions.
 
-Package: nemo
+Package: super-files
 Architecture: any
 Pre-Depends: ${misc:Pre-Depends}
 Depends:
@@ -90,8 +90,8 @@ Depends:
  gstreamer1.0-plugins-base,
  gvfs (>= 1.3.2),
  libglib2.0-data,
- libnemo-extension1 (= ${binary:Version}),
- nemo-data (= ${source:Version}),
+ libsuper-files-extension1 (= ${binary:Version}),
+ super-files-data (= ${source:Version}),
  shared-mime-info (>= 0.50),
  poppler-utils,
  exif,
@@ -112,7 +112,7 @@ Recommends:
  unfold,
 Suggests: eog, evince | pdf-viewer, totem | mp3-decoder, xdg-user-dirs
 Description: file manager and graphical shell for Cinnamon
- Nemo is the official file manager for the Cinnamon desktop. It allows
+ Super Files is the official file manager for the Cinnamon desktop. It allows
  to browse directories, preview files and launch applications associated
  with them. It is also responsible for handling the icons on the Cinnamon
  desktop. It works on local and remote filesystems.
@@ -120,25 +120,25 @@ Description: file manager and graphical shell for Cinnamon
  Several icon themes and components for viewing different kinds of files
  are available in separate packages.
 
-Package: nemo-data
+Package: super-files-data
 Architecture: all
 Depends: python3, python3-gi, gir1.2-glib-2.0, gir1.2-xmlb-2.0, ${misc:Depends}, ${python3:Depends}
-Suggests: nemo
-Description: data files for nemo
- Nemo is the official file manager and graphical shell for the
+Suggests: super-files
+Description: data files for super-files
+ Super Files is the official file manager and graphical shell for the
  Cinnamon desktop.
  .
  This package contains pictures, localization files and other data
- needed by nemo.
+ needed by super-files.
 
-Package: nemo-dbg
+Package: super-files-dbg
 Section: debug
 Architecture: any
 Priority: optional
-Depends: nemo (= ${binary:Version}), ${misc:Depends}
-Replaces: libnemo-extension1-dbg
+Depends: super-files (= ${binary:Version}), ${misc:Depends}
+Replaces: libsuper-files-extension1-dbg
 Description: file manager and graphical shell for Cinnamon - debugging version
- Nemo is the official file manager for the Cinnamon desktop. It allows
+ Super Files is the official file manager for the Cinnamon desktop. It allows
  to browse directories, preview files and launch applications associated
  with them. It is also responsible for handling the icons on the Cinnamon
  desktop. It works on local and remote filesystems.

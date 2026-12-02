@@ -1,13 +1,13 @@
 #!/bin/bash
-data/nemo-actions/extract_action_strings data/nemo-actions
-xgettext -c --from-code=UTF-8 --output=nemo.pot \
-    data/nemo.xml.in \
-    data/org.nemo.root.policy.in
-xgettext -c --join-existing --from-code=UTF-8 --keyword=_ --keyword=N_ --output=nemo.pot \
-    src/*.c libnemo-extension/*.c libnemo-private/*.c eel/*.c
+data/super-files-actions/extract_action_strings data/super-files-actions
+xgettext -c --from-code=UTF-8 --output=super-files.pot \
+    data/super-files.xml.in \
+    data/org.superfiles.root.policy.in
+xgettext -c --join-existing --from-code=UTF-8 --keyword=_ --keyword=N_ --output=super-files.pot \
+    src/*.c libsuper-files-extension/*.c libsuper-files-private/*.c eel/*.c
 
-xgettext -c --join-existing  -L Python data/nemo-actions/action_i18n_strings.py generate_additional_file --output=nemo.pot
-xgettext -c --join-existing -L Glade --output=nemo.pot \
+xgettext -c --join-existing  -L Python data/super-files-actions/action_i18n_strings.py generate_additional_file --output=super-files.pot
+xgettext -c --join-existing -L Glade --output=super-files.pot \
     gresources/*.glade \
     gresources/*.ui
-xgettext -c --join-existing  -L Python action-layout-editor/*.py --output=nemo.pot
+xgettext -c --join-existing  -L Python action-layout-editor/*.py --output=super-files.pot

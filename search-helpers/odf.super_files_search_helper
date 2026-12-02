@@ -1,0 +1,5 @@
+[Super Files Search Helper]
+TryExec=super-files-odf-to-txt;
+Exec=super-files-odf-to-txt %s
+MimeType=application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.presentation;application/vnd.oasis.opendocument.graphics;
+Priority=100

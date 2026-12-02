@@ -1,0 +1,2 @@
+#!/bin/sh
+exec @PKG_DATADIR@/layout-editor/super_files_action_layout_editor.py

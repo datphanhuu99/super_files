@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/org/superfiles">
+    <file>super-files-bookmarks-window.glade</file>
+    <file>super-files-desktop-overlay.glade</file>
+    <file>super-files-desktop-preferences.glade</file>
+    <file>super-files-file-management-properties.glade</file>
+    <file>super-files-search-bar.glade</file>
+
+    <file>super-files-shortcuts.ui</file>
+
+    <file>super-files-blank-desktop-window-ui.xml</file>
+    <file>super-files-desktop-icon-grid-view-ui.xml</file>
+    <file>super-files-desktop-icon-view-ui.xml</file>
+    <file>super-files-directory-view-ui.xml</file>
+    <file>super-files-icon-view-ui.xml</file>
+    <file>super-files-list-view-ui.xml</file>
+    <file>super-files-places-sidebar-ui.xml</file>
+    <file>super-files-shell-ui.xml</file>
+    <file>super-files-statusbar-ui.xml</file>
+    <file>super-files-tree-sidebar-ui.xml</file>
+
+    <file alias="icons/knob.png">knob.png</file>
+    <file alias="icons/thumbnail_frame.png">thumbnail_frame.png</file>
+
+    <file>super-files-style-fallback.css</file>
+    <file>super-files-style-fallback-mandatory.css</file>
+    <file>super-files-style-application.css</file>
+  </gresource>
+</gresources>

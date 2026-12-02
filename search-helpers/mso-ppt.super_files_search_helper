@@ -1,0 +1,5 @@
+[Super Files Search Helper]
+TryExec=super-files-ppt-to-txt;libreoffice;
+Exec=super-files-ppt-to-txt %s
+MimeType=application/vnd.ms-powerpoint;
+Priority=100

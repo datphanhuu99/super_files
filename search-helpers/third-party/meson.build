@@ -1,15 +1,15 @@
 helpers = [
-  'untex.nemo_search_helper',
-  'exif.nemo_search_helper',
-  'id3.nemo_search_helper',
-  'mso-doc.nemo_search_helper',
-  'pdf2txt.nemo_search_helper',
-  'pdftotext.nemo_search_helper',
-  'ps2ascii.nemo_search_helper'
+  'untex.super_files_search_helper',
+  'exif.super_files_search_helper',
+  'id3.super_files_search_helper',
+  'mso-doc.super_files_search_helper',
+  'pdf2txt.super_files_search_helper',
+  'pdftotext.super_files_search_helper',
+  'ps2ascii.super_files_search_helper'
 ]
 
 install_data(
     helpers,
-    install_dir: join_paths(nemoDataPath, 'search-helpers')
+    install_dir: join_paths(superFilesDataPath, 'search-helpers')
 )
 
