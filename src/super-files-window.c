@@ -639,6 +639,43 @@ static void update_preview_pane_for_slot (SuperFilesWindow *window, SuperFilesWi
 */
 
 static void
+setup_headerbar (SuperFilesWindow *window,
+                 GtkWidget        *toolbar_holder)
+{
+	GtkWidget *headerbar = window->details->headerbar;
+	GtkWidget *menu_button;
+	GtkWidget *popup;
+
+	gtk_header_bar_set_show_close_button (GTK_HEADER_BAR (headerbar), TRUE);
+	gtk_header_bar_set_has_subtitle (GTK_HEADER_BAR (headerbar), FALSE);
+	gtk_style_context_add_class (gtk_widget_get_style_context (headerbar),
+	                             "super-files-headerbar");
+
+	/* The per-pane toolbars (back/forward, path bar, search, view buttons)
+	 * live in the holder, which takes the whole title area. */
+	gtk_widget_set_hexpand (toolbar_holder, TRUE);
+	gtk_widget_set_valign (toolbar_holder, GTK_ALIGN_CENTER);
+	gtk_header_bar_set_custom_title (GTK_HEADER_BAR (headerbar), toolbar_holder);
+
+	menu_button = gtk_menu_button_new ();
+	gtk_button_set_image (GTK_BUTTON (menu_button),
+	                      gtk_image_new_from_icon_name ("open-menu-symbolic",
+	                                                    GTK_ICON_SIZE_BUTTON));
+	gtk_widget_set_tooltip_text (menu_button, _("Main Menu"));
+	gtk_widget_set_valign (menu_button, GTK_ALIGN_CENTER);
+
+	popup = gtk_ui_manager_get_widget (window->details->ui_manager, "/MainMenuPopup");
+	if (popup != NULL) {
+		gtk_menu_button_set_popup (GTK_MENU_BUTTON (menu_button), popup);
+	}
+
+	gtk_header_bar_pack_end (GTK_HEADER_BAR (headerbar), menu_button);
+
+	gtk_widget_show_all (headerbar);
+	gtk_window_set_titlebar (GTK_WINDOW (window), headerbar);
+}
+
+static void
 super_files_window_constructed (GObject *self)
 {
 	SuperFilesWindow *window;
@@ -690,26 +727,40 @@ super_files_window_constructed (GObject *self)
                              window,
                              0);
 
-	if (g_settings_get_boolean (super_files_window_state, SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR)){
+	if (!SUPER_FILES_IS_DESKTOP_WINDOW (window) &&
+	    g_settings_get_boolean (super_files_preferences,
+	                            SUPER_FILES_PREFERENCES_NAUTILUS_STYLE_HEADERBAR)) {
+		/* GNOME Files style: the classic menu bar stays hidden; Alt still
+		 * reveals it temporarily through toggle_menubar(). */
+		window->details->headerbar = gtk_header_bar_new ();
+		gtk_widget_hide (menu);
+	} else if (g_settings_get_boolean (super_files_window_state, SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR)){
 		gtk_widget_show (menu);
 	} else {
 		gtk_widget_hide (menu);
 	}
 
-    g_settings_bind_with_mapping (super_files_window_state,
-                      SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR,
-                      window->details->menubar,
-                      "visible",
-                      G_SETTINGS_BIND_GET,
-                      super_files_window_disable_chrome_mapping, NULL,
-                      window, NULL);
+	if (window->details->headerbar == NULL) {
+		g_settings_bind_with_mapping (super_files_window_state,
+		                  SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR,
+		                  window->details->menubar,
+		                  "visible",
+		                  G_SETTINGS_BIND_GET,
+		                  super_files_window_disable_chrome_mapping, NULL,
+		                  window, NULL);
+	}
 
 	gtk_container_add (GTK_CONTAINER (grid), menu);
 
 	/* Set up the toolbar place holder */
 	toolbar_holder = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_container_add (GTK_CONTAINER (grid), toolbar_holder);
 	gtk_widget_show (toolbar_holder);
+
+	if (window->details->headerbar != NULL) {
+		setup_headerbar (window, toolbar_holder);
+	} else {
+		gtk_container_add (GTK_CONTAINER (grid), toolbar_holder);
+	}
 
     g_signal_connect_object (toolbar_holder, "button-press-event",
                              G_CALLBACK (on_button_press_callback), window, 0);
@@ -1198,6 +1249,10 @@ toggle_menubar (SuperFilesWindow *window, gint action)
     default_visible = g_settings_get_boolean (super_files_window_state,
                                               SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR);
 
+    if (window->details->headerbar != NULL) {
+        default_visible = FALSE;
+    }
+
     if (default_visible || window->details->disable_chrome) {
         return;
     }
@@ -1432,7 +1487,8 @@ super_files_window_sync_menu_bar (SuperFilesWindow *window)
     GtkWidget *menu = window->details->menubar;
 
     if (g_settings_get_boolean (super_files_window_state, SUPER_FILES_WINDOW_STATE_START_WITH_MENU_BAR) &&
-                                !window->details->disable_chrome) {
+                                !window->details->disable_chrome &&
+                                window->details->headerbar == NULL) {
         gtk_widget_show (menu);
     } else {
         gtk_widget_hide (menu);

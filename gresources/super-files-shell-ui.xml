@@ -128,6 +128,33 @@
 		<menuitem name="About Super Files" action="About Super Files"/>
 	</menu>
 </menubar>
+<popup name="MainMenuPopup">
+	<menuitem name="New Window" action="New Window"/>
+	<menuitem name="New Tab" action="New Tab"/>
+	<separator/>
+	<menuitem name="Show Hidden Files" action="Show Hidden Files"/>
+	<menuitem name="Show Hide Sidebar" action="Show Hide Sidebar"/>
+	<menuitem name="Show Hide Preview Pane" action="Show Hide Preview Pane"/>
+	<menuitem name="Show Hide Extra Pane" action="Show Hide Extra Pane"/>
+	<menuitem name="Show Hide Statusbar" action="Show Hide Statusbar"/>
+	<menuitem name="Reload" action="Reload"/>
+	<separator/>
+	<menuitem name="Zoom In" action="Zoom In"/>
+	<menuitem name="Zoom Out" action="Zoom Out"/>
+	<menuitem name="Zoom Normal" action="Zoom Normal"/>
+	<separator/>
+	<menuitem name="Connect to Server" action="Connect to Server"/>
+	<menuitem name="Add Bookmark" action="Add Bookmark"/>
+	<menuitem name="Edit Bookmark" action="Edit Bookmarks"/>
+	<menuitem name="Go to Trash" action="Go to Trash"/>
+	<separator/>
+	<menuitem name="Preferences" action="Preferences"/>
+	<menuitem name="Shortcuts" action="SuperFilesShortcuts"/>
+	<menuitem name="Help" action="SuperFilesHelp"/>
+	<menuitem name="About Super Files" action="About Super Files"/>
+	<separator/>
+	<menuitem name="Close" action="Close"/>
+</popup>
 <popup name="background">
 	<placeholder name="Before Zoom Items">
 		<placeholder name="New Window Items"/>

@@ -100,6 +100,7 @@ typedef enum
 #define SUPER_FILES_PREFERENCES_NEW_TAB_POSITION			"tabs-open-position"
 
 #define SUPER_FILES_PREFERENCES_SHOW_LOCATION_ENTRY		"show-location-entry"
+#define SUPER_FILES_PREFERENCES_NAUTILUS_STYLE_HEADERBAR	"nautilus-style-headerbar"
 #define SUPER_FILES_PREFERENCES_SHOW_PREVIOUS_ICON_TOOLBAR     "show-previous-icon-toolbar"
 #define SUPER_FILES_PREFERENCES_SHOW_NEXT_ICON_TOOLBAR     "show-next-icon-toolbar"
 #define SUPER_FILES_PREFERENCES_SHOW_UP_ICON_TOOLBAR		"show-up-icon-toolbar"

@@ -33,6 +33,7 @@
 #include "super-files-icon-chooser.h"
 
 #include "super-files-actions.h"
+#include "super-files-compress.h"
 #include "super-files-desktop-icon-view.h"
 #include "super-files-error-reporting.h"
 #include "super-files-list-view.h"
@@ -1637,6 +1638,65 @@ action_create_link_callback (GtkAction *action,
 	        super_files_view_create_links_for_files (view, selection, selected_item_locations);
 	        g_array_free (selected_item_locations, TRUE);
 	}
+
+        super_files_file_list_free (selection);
+}
+
+static GList *
+get_selection_locations (GList *selection)
+{
+        GList *locations = NULL;
+        GList *l;
+
+        for (l = selection; l != NULL; l = l->next) {
+                locations = g_list_prepend (locations,
+                                            super_files_file_get_location (SUPER_FILES_FILE (l->data)));
+        }
+
+        return g_list_reverse (locations);
+}
+
+static void
+action_compress_callback (GtkAction *action,
+                          gpointer   callback_data)
+{
+        SuperFilesView *view;
+        GList *selection, *locations;
+        GFile *dest_dir;
+
+        view = SUPER_FILES_VIEW (callback_data);
+        selection = super_files_view_get_selection (view);
+
+        if (selection_not_empty_in_menu_callback (view, selection)) {
+                dest_dir = super_files_file_get_parent_location (SUPER_FILES_FILE (selection->data));
+                if (dest_dir != NULL) {
+                        locations = get_selection_locations (selection);
+                        super_files_compress_show_dialog (GTK_WINDOW (super_files_view_get_containing_window (view)),
+                                                          dest_dir, locations);
+                        g_list_free_full (locations, g_object_unref);
+                        g_object_unref (dest_dir);
+                }
+        }
+
+        super_files_file_list_free (selection);
+}
+
+static void
+action_extract_here_callback (GtkAction *action,
+                              gpointer   callback_data)
+{
+        SuperFilesView *view;
+        GList *selection, *locations;
+
+        view = SUPER_FILES_VIEW (callback_data);
+        selection = super_files_view_get_selection (view);
+
+        if (selection_not_empty_in_menu_callback (view, selection)) {
+                locations = get_selection_locations (selection);
+                super_files_compress_extract_here (GTK_WINDOW (super_files_view_get_containing_window (view)),
+                                                   locations);
+                g_list_free_full (locations, g_object_unref);
+        }
 
         super_files_file_list_free (selection);
 }
@@ -8587,6 +8647,14 @@ static const GtkActionEntry directory_view_entries[] = {
   /* label, accelerator */       N_("D_uplicate"), NULL,
   /* tooltip */                  N_("Duplicate each selected item"),
 				 G_CALLBACK (action_duplicate_callback) },
+  /* name, stock id */         { SUPER_FILES_ACTION_COMPRESS, "package-x-generic-symbolic",
+  /* label, accelerator */       N_("Compr_ess…"), NULL,
+  /* tooltip */                  N_("Create a compressed archive with the selected items"),
+				 G_CALLBACK (action_compress_callback) },
+  /* name, stock id */         { SUPER_FILES_ACTION_EXTRACT_HERE, NULL,
+  /* label, accelerator */       N_("E_xtract Here"), NULL,
+  /* tooltip */                  N_("Extract the selected archives into new folders"),
+				 G_CALLBACK (action_extract_here_callback) },
   /* name, stock id */         { "Create Link", NULL,
   /* label, accelerator */       N_("Ma_ke Link"), "<control>M",
   /* tooltip */                  N_("Create a symbolic link for each selected item"),
@@ -10153,6 +10221,40 @@ real_update_menus (SuperFilesView *view)
 	action = gtk_action_group_get_action (view->details->dir_action_group, SUPER_FILES_ACTION_DUPLICATE);
 	gtk_action_set_sensitive (action, can_duplicate_files);
     gtk_action_set_visible (action, !selection_contains_recent && !selection_contains_favorites);
+
+	{
+		gboolean all_local = selection_count > 0;
+		gboolean all_archives = selection_count > 0;
+
+		for (l = selection; l != NULL; l = l->next) {
+			SuperFilesFile *item = SUPER_FILES_FILE (l->data);
+			char *item_name;
+
+			if (!super_files_file_is_local (item)) {
+				all_local = FALSE;
+			}
+
+			item_name = super_files_file_get_name (item);
+			if (super_files_file_is_directory (item) ||
+			    !super_files_compress_is_archive_name (item_name)) {
+				all_archives = FALSE;
+			}
+			g_free (item_name);
+		}
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      SUPER_FILES_ACTION_COMPRESS);
+		gtk_action_set_sensitive (action, can_create_files && can_copy_files && all_local);
+		gtk_action_set_visible (action, all_local && !selection_contains_recent &&
+					!selection_contains_favorites && !selection_contains_trash);
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      SUPER_FILES_ACTION_EXTRACT_HERE);
+		gtk_action_set_sensitive (action, can_create_files);
+		gtk_action_set_visible (action, all_local && all_archives &&
+					!selection_contains_recent && !selection_contains_favorites &&
+					!selection_contains_trash);
+	}
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      SUPER_FILES_ACTION_CREATE_LINK);

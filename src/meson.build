@@ -26,6 +26,7 @@ superFilesCommon_sources = [
   'super-files-connect-server-dialog-nonmain.c',
   'super-files-connect-server-dialog.c',
   'super-files-connect-server-operation.c',
+  'super-files-compress.c',
   'super-files-desktop-icon-grid-view.c',
   'super-files-desktop-item-properties.c',
   'super-files-desktop-manager.c',

@@ -90,6 +90,9 @@ struct SuperFilesWindowDetails
         /* Toolbar holder */
         GtkWidget *toolbar_holder;
 
+        /* GNOME Files style client-side header bar, or NULL */
+        GtkWidget *headerbar;
+
         guint extensions_toolbar_merge_id;
         GtkActionGroup *extensions_toolbar_action_group;
 

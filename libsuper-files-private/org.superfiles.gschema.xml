@@ -86,6 +86,11 @@
   </schema>
 
   <schema id="org.superfiles.preferences" path="/org/superfiles/preferences/" gettext-domain="super-files">
+    <key name="nautilus-style-headerbar" type="b">
+      <default>true</default>
+      <summary>Use a GNOME Files style header bar</summary>
+      <description>Put navigation, the path bar, search and view buttons in a client-side header bar with a main menu button, and hide the classic menu bar. Takes effect for new windows.</description>
+    </key>
     <key name="show-folder-sizes" type="b">
       <default>false</default>
       <summary>Show recursive folder sizes</summary>

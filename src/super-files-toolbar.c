@@ -104,6 +104,12 @@ super_files_toolbar_update_root_state (SuperFilesToolbar *self)
     }
 }
 
+static gboolean
+toolbar_in_headerbar (SuperFilesToolbar *self)
+{
+    return gtk_widget_get_ancestor (GTK_WIDGET (self), GTK_TYPE_HEADER_BAR) != NULL;
+}
+
 static void
 toolbar_update_appearance (SuperFilesToolbar *self)
 {
@@ -203,6 +209,38 @@ toolbar_update_appearance (SuperFilesToolbar *self)
     icon_toolbar = g_settings_get_boolean (super_files_preferences, SUPER_FILES_PREFERENCES_SHOW_TOGGLE_EXTRA_PANE_TOOLBAR);
     if ( icon_toolbar == FALSE ) { gtk_widget_hide (widgetitem); }
     else {gtk_widget_show (GTK_WIDGET(widgetitem));}
+
+    if (toolbar_in_headerbar (self)) {
+        /* GNOME Files layout: back/forward, path bar, search, view switch. */
+        gtk_widget_show (self->priv->previous_button);
+        gtk_widget_show (self->priv->next_button);
+        gtk_widget_hide (self->priv->up_button);
+        gtk_widget_hide (self->priv->refresh_button);
+        gtk_widget_hide (self->priv->home_button);
+        gtk_widget_hide (self->priv->computer_button);
+        gtk_widget_hide (self->priv->toggle_location_button);
+        gtk_widget_hide (self->priv->open_terminal_button);
+        gtk_widget_hide (self->priv->new_folder_button);
+        gtk_widget_show (self->priv->search_button);
+        gtk_widget_hide (self->priv->show_thumbnails_button);
+        gtk_widget_hide (self->priv->show_extra_pane_button);
+        gtk_widget_show (self->priv->icon_view_button);
+        gtk_widget_show (self->priv->list_view_button);
+        gtk_widget_hide (self->priv->compact_view_button);
+
+        /* An info bar does not fit in a header bar: tint the bar instead. */
+        gtk_widget_hide (self->priv->root_bar);
+        {
+            GtkWidget *headerbar = gtk_widget_get_ancestor (GTK_WIDGET (self), GTK_TYPE_HEADER_BAR);
+            GtkStyleContext *context = gtk_widget_get_style_context (headerbar);
+
+            if (self->priv->show_root_bar) {
+                gtk_style_context_add_class (context, "super-files-root-headerbar");
+            } else {
+                gtk_style_context_remove_class (context, "super-files-root-headerbar");
+            }
+        }
+    }
 }
 
 static void
@@ -247,6 +285,14 @@ toolbar_create_toolbutton (SuperFilesToolbar *self,
     gtk_style_context_add_class (gtk_widget_get_style_context (button), GTK_STYLE_CLASS_FLAT);
 
     return button;
+}
+
+static void
+toolbar_hierarchy_changed_cb (GtkWidget *widget,
+                              GtkWidget *previous_toplevel,
+                              gpointer   user_data)
+{
+    toolbar_update_appearance (SUPER_FILES_TOOLBAR (widget));
 }
 
 static void
@@ -370,6 +416,11 @@ super_files_toolbar_constructed (GObject *obj)
     g_signal_connect_swapped (super_files_preferences,
                   "changed",
                   G_CALLBACK (toolbar_update_appearance), self);
+
+    /* The toolbar is created before it is packed; refresh the button set
+     * once it lands in (or leaves) a GNOME Files style header bar. */
+    g_signal_connect (self, "hierarchy-changed",
+                      G_CALLBACK (toolbar_hierarchy_changed_cb), NULL);
 
 	toolbar_update_appearance (self);
 }

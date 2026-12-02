@@ -180,6 +180,11 @@
 		<menuitem name="Paste Files Into" action="Paste Files Into"/>
         <menuitem name="Duplicate" action="Duplicate"/>
 	</placeholder>
+	<separator name="Archive separator"/>
+	<placeholder name="Archive Actions">
+		<menuitem name="Compress" action="Compress"/>
+		<menuitem name="Extract Here" action="Extract Here"/>
+	</placeholder>
 	<separator name="File actions separator"/>
 	<placeholder name="File Actions">
         <menuitem name="Favorite File" action="Favorite File"/>
