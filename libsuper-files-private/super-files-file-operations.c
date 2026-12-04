@@ -2056,6 +2056,105 @@ report_trash_progress (CommonJob *job,
 }
 
 
+/* Trash for sftp:// files. GVfs sftp has no trash support and the
+ * fallback ended up streaming the data over the network. Instead move the
+ * file (server-side rename, no data transfer) into the freedesktop trash of
+ * the remote user: ~/.local/share/Trash/{files,info}. Returns FALSE when
+ * not applicable or not possible, so the caller can fall back. */
+static gboolean
+remote_sftp_trash (GFile *file, GCancellable *cancellable)
+{
+	GUri *uri = NULL;
+	char *uri_str, *user = NULL, *home, *base, *name, *info_name, *escaped, *contents, *date;
+	GFile *root = NULL, *trash_files = NULL, *trash_info = NULL, *dest = NULL, *info = NULL;
+	GDateTime *now;
+	const char *path, *userinfo;
+	gboolean ok = FALSE;
+	int i;
+
+	if (!g_file_has_uri_scheme (file, "sftp"))
+		return FALSE;
+
+	uri_str = g_file_get_uri (file);
+	uri = g_uri_parse (uri_str, G_URI_FLAGS_NONE, NULL);
+	g_free (uri_str);
+	if (uri == NULL)
+		return FALSE;
+
+	path = g_uri_get_path (uri);
+	userinfo = g_uri_get_userinfo (uri);
+	if (userinfo != NULL)
+		user = g_strndup (userinfo, strcspn (userinfo, ":;"));
+	else
+		user = g_strdup (g_get_user_name ());
+
+	home = g_strcmp0 (user, "root") == 0 ? g_strdup ("/root") : g_strdup_printf ("/home/%s", user);
+
+	/* Do not trash the trash itself or anything outside the home dir. */
+	if (path == NULL || !g_str_has_prefix (path, home) || path[strlen (home)] != '/' ||
+	    strstr (path, "/.local/share/Trash") != NULL)
+		goto out;
+
+	root = g_file_resolve_relative_path (file, "/");
+	{
+		char *p = g_build_filename (home, ".local/share/Trash/files", NULL);
+		trash_files = g_file_resolve_relative_path (root, p);
+		g_free (p);
+		p = g_build_filename (home, ".local/share/Trash/info", NULL);
+		trash_info = g_file_resolve_relative_path (root, p);
+		g_free (p);
+	}
+
+	g_file_make_directory_with_parents (trash_files, cancellable, NULL);
+	g_file_make_directory_with_parents (trash_info, cancellable, NULL);
+
+	base = g_file_get_basename (file);
+	for (i = 1; i < 1000; i++) {
+		name = i == 1 ? g_strdup (base) : g_strdup_printf ("%s.%d", base, i);
+		info_name = g_strconcat (name, ".trashinfo", NULL);
+		dest = g_file_get_child (trash_files, name);
+		info = g_file_get_child (trash_info, info_name);
+		g_free (name);
+		g_free (info_name);
+		if (!g_file_query_exists (dest, cancellable) && !g_file_query_exists (info, cancellable))
+			break;
+		g_clear_object (&dest);
+		g_clear_object (&info);
+	}
+	g_free (base);
+	if (dest == NULL)
+		goto out;
+
+	now = g_date_time_new_now_local ();
+	date = g_date_time_format (now, "%Y-%m-%dT%H:%M:%S");
+	g_date_time_unref (now);
+	escaped = g_uri_escape_string (path, "/", FALSE);
+	contents = g_strdup_printf ("[Trash Info]\nPath=%s\nDeletionDate=%s\n", escaped, date);
+	g_free (escaped);
+	g_free (date);
+
+	if (g_file_replace_contents (info, contents, strlen (contents), NULL, FALSE,
+	                             G_FILE_CREATE_NONE, NULL, cancellable, NULL)) {
+		/* NO_FALLBACK_FOR_MOVE: rename on the server or fail, never copy. */
+		ok = g_file_move (file, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE,
+		                  cancellable, NULL, NULL, NULL);
+		if (!ok)
+			g_file_delete (info, NULL, NULL);
+	}
+	g_free (contents);
+
+out:
+	g_clear_object (&root);
+	g_clear_object (&trash_files);
+	g_clear_object (&trash_info);
+	g_clear_object (&dest);
+	g_clear_object (&info);
+	g_free (home);
+	g_free (user);
+	g_uri_unref (uri);
+	return ok;
+}
+
 static void
 trash_files (CommonJob *job, GList *files, guint *files_skipped)
 {
@@ -2084,7 +2183,8 @@ trash_files (CommonJob *job, GList *files, guint *files_skipped)
 
 		error = NULL;
 
-		if (!g_file_trash (file, job->cancellable, &error)) {
+		if (!remote_sftp_trash (file, job->cancellable) &&
+		    !g_file_trash (file, job->cancellable, &error)) {
 			if (job->skip_all_error) {
 				(*files_skipped)++;
 				goto skip;
@@ -4407,6 +4507,78 @@ get_target_file_for_display_name (GFile *dir,
 	return dest;
 }
 
+/* sftp has no server-side copy, so copying inside one remote host streams
+ * every byte down to this machine and back up. When source and destination
+ * are on the same sftp host, run "cp -a" on the host over ssh instead.
+ * Only used when the destination does not exist yet (conflicts keep the
+ * normal flow). Returns FALSE when not applicable or failed -> fallback. */
+static gboolean
+remote_sftp_copy (GFile *src, GFile *dest, GCancellable *cancellable)
+{
+	char *src_uri, *dest_uri, *cmd = NULL, *qs = NULL, *qd = NULL, *target = NULL, *port = NULL;
+	GUri *su = NULL, *du = NULL;
+	GSubprocess *proc = NULL;
+	gboolean ok = FALSE;
+
+	if (!g_file_has_uri_scheme (src, "sftp") || !g_file_has_uri_scheme (dest, "sftp"))
+		return FALSE;
+
+	src_uri = g_file_get_uri (src);
+	dest_uri = g_file_get_uri (dest);
+	su = g_uri_parse (src_uri, G_URI_FLAGS_NONE, NULL);
+	du = g_uri_parse (dest_uri, G_URI_FLAGS_NONE, NULL);
+	g_free (src_uri);
+	g_free (dest_uri);
+
+	if (su == NULL || du == NULL ||
+	    g_strcmp0 (g_uri_get_host (su), g_uri_get_host (du)) != 0 ||
+	    g_strcmp0 (g_uri_get_userinfo (su), g_uri_get_userinfo (du)) != 0 ||
+	    g_uri_get_port (su) != g_uri_get_port (du))
+		goto out;
+
+	if (g_file_query_exists (dest, cancellable))
+		goto out;
+
+	target = g_uri_get_userinfo (su) != NULL
+		? g_strdup_printf ("%.*s@%s", (int) strcspn (g_uri_get_userinfo (su), ":;"),
+		                   g_uri_get_userinfo (su), g_uri_get_host (su))
+		: g_strdup (g_uri_get_host (su));
+	port = g_strdup_printf ("%d", g_uri_get_port (su) > 0 ? g_uri_get_port (su) : 22);
+	qs = g_shell_quote (g_uri_get_path (su));
+	qd = g_shell_quote (g_uri_get_path (du));
+	/* -n: never overwrite something that appeared meanwhile. */
+	cmd = g_strdup_printf ("cp -a -n -- %s %s", qs, qd);
+
+	/* BatchMode: fail instead of prompting for a password. */
+	proc = g_subprocess_new (G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+	                         NULL, "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+	                         "-p", port, target, cmd, NULL);
+	if (proc == NULL)
+		goto out;
+
+	if (g_subprocess_wait (proc, cancellable, NULL)) {
+		ok = g_subprocess_get_if_exited (proc) && g_subprocess_get_exit_status (proc) == 0;
+	} else {
+		g_subprocess_force_exit (proc);
+	}
+
+	/* If cp failed halfway, the fallback copy will hit the partial
+	 * destination and show the usual conflict dialog. */
+	if (ok)
+		ok = g_file_query_exists (dest, NULL);
+
+out:
+	g_clear_object (&proc);
+	g_free (cmd);
+	g_free (qs);
+	g_free (qd);
+	g_free (target);
+	g_free (port);
+	if (su) g_uri_unref (su);
+	if (du) g_uri_unref (du);
+	return ok;
+}
+
 /* Debuting files is non-NULL only for toplevel items */
 static void
 copy_move_file (CopyMoveJob *copy_job,
@@ -4572,6 +4744,8 @@ copy_move_file (CopyMoveJob *copy_job,
 				   copy_file_progress_callback,
 				   &pdata,
 				   &error);
+	} else if (!overwrite && remote_sftp_copy (src, dest, job->cancellable)) {
+		res = TRUE;
 	} else {
 		res = g_file_copy (src, dest,
 				   flags,
