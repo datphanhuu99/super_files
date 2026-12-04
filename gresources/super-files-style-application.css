@@ -122,7 +122,9 @@ SuperFilesDesktopWindow GtkPaned {
     border-radius: 8px;
 }
 
-/* Sidebar: airy rows with rounded highlight like GNOME Files. */
+/* Sidebar: airy rows. GtkTreeView styles each column cell separately, so
+ * horizontal padding/border-radius would be applied once per column
+ * (truncated names, highlight split into rounded pieces). Keep them off. */
 .super-files-places-sidebar,
 .super-files-places-sidebar.view,
 .super-files-places-sidebar treeview.view {
@@ -130,14 +132,14 @@ SuperFilesDesktopWindow GtkPaned {
 }
 
 .super-files-places-sidebar treeview.view {
-    padding: 2px 6px;
+    padding: 2px 0;
 }
 
 .super-files-places-sidebar treeview.view:selected,
 .super-files-places-sidebar treeview.view:selected:focus {
     background-color: alpha(currentColor, 0.12);
     color: @theme_fg_color;
-    border-radius: 6px;
+    border-radius: 0;
 }
 
 /* Running with elevated privileges (replaces the toolbar info bar). */

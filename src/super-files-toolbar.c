@@ -295,6 +295,42 @@ toolbar_hierarchy_changed_cb (GtkWidget *widget,
     toolbar_update_appearance (SUPER_FILES_TOOLBAR (widget));
 }
 
+static gboolean
+toolbar_button_press_cb (GtkWidget      *widget,
+                         GdkEventButton *event,
+                         gpointer        user_data)
+{
+    SuperFilesToolbar *self = SUPER_FILES_TOOLBAR (user_data);
+    GtkWidget *toplevel;
+
+    /* In the header bar the toolbar covers the whole title area and eats
+     * clicks, so the window could not be dragged. Forward empty-area
+     * clicks to the window manager like GtkHeaderBar does. */
+    if (!toolbar_in_headerbar (self) || event->button != GDK_BUTTON_PRIMARY)
+        return FALSE;
+
+    toplevel = gtk_widget_get_toplevel (widget);
+    if (!GTK_IS_WINDOW (toplevel))
+        return FALSE;
+
+    if (event->type == GDK_2BUTTON_PRESS) {
+        if (gtk_window_is_maximized (GTK_WINDOW (toplevel)))
+            gtk_window_unmaximize (GTK_WINDOW (toplevel));
+        else
+            gtk_window_maximize (GTK_WINDOW (toplevel));
+        return TRUE;
+    }
+
+    if (event->type == GDK_BUTTON_PRESS) {
+        gtk_window_begin_move_drag (GTK_WINDOW (toplevel), event->button,
+                                    (gint) event->x_root, (gint) event->y_root,
+                                    event->time);
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
 static void
 super_files_toolbar_constructed (GObject *obj)
 {
@@ -319,6 +355,9 @@ super_files_toolbar_constructed (GObject *obj)
 	toolbar = gtk_toolbar_new ();
 	self->priv->toolbar = toolbar;
     gtk_box_pack_start (GTK_BOX (self), self->priv->toolbar, TRUE, TRUE, 0);
+    gtk_widget_add_events (toolbar, GDK_BUTTON_PRESS_MASK);
+    g_signal_connect (toolbar, "button-press-event",
+                      G_CALLBACK (toolbar_button_press_cb), self);
 
 	context = gtk_widget_get_style_context (GTK_WIDGET(toolbar));
 	gtk_style_context_add_class (context, GTK_STYLE_CLASS_PRIMARY_TOOLBAR);

@@ -71,8 +71,8 @@
 #include <libsuper-files-private/super-files-debug.h>
 
 #define EXPANDER_PAD_COLUMN_WIDTH 4
-#define EJECT_COLUMN_MIN_WIDTH 22
-#define EJECT_COLUMN_MAX_WIDTH 60
+#define EJECT_COLUMN_MIN_WIDTH 16
+#define EJECT_COLUMN_MAX_WIDTH 28
 #define DRAG_EXPAND_CATEGORY_DELAY 500
 #define EJECT_PAD_COLUMN_WIDTH 14
 
@@ -4699,13 +4699,13 @@ super_files_places_sidebar_init (SuperFilesPlacesSidebar *sidebar)
 
     /* eject column */
     sidebar->eject_column = GTK_TREE_VIEW_COLUMN (gtk_tree_view_column_new ());
-    gtk_tree_view_column_set_sizing (sidebar->eject_column, GTK_TREE_VIEW_COLUMN_GROW_ONLY);
+    gtk_tree_view_column_set_sizing (sidebar->eject_column, GTK_TREE_VIEW_COLUMN_AUTOSIZE);
     gtk_tree_view_column_set_min_width (sidebar->eject_column, EJECT_COLUMN_MIN_WIDTH);
     gtk_tree_view_column_set_max_width (sidebar->eject_column, EJECT_COLUMN_MAX_WIDTH);
 
     cell = gtk_cell_renderer_text_new ();
     gtk_tree_view_column_pack_start (sidebar->eject_column, cell, FALSE);
-    g_object_set (cell, "width", 5, NULL);
+    g_object_set (cell, "width", 2, "xpad", 0, NULL);
 
 	/* eject icon renderer */
 	cell = gtk_cell_renderer_pixbuf_new ();
@@ -4713,6 +4713,7 @@ super_files_places_sidebar_init (SuperFilesPlacesSidebar *sidebar)
 	g_object_set (cell,
 		      "mode", GTK_CELL_RENDERER_MODE_ACTIVATABLE,
 		      "yalign", 0.8,
+              "xpad", 0,
               "width", menu_icon_pixels,
 		      NULL);
 	gtk_tree_view_column_pack_start (sidebar->eject_column, cell, FALSE);
@@ -4740,9 +4741,11 @@ super_files_places_sidebar_init (SuperFilesPlacesSidebar *sidebar)
         gint nat_width;
 
         gtk_widget_get_preferred_width (vscrollbar, NULL, &nat_width);
-        g_object_set (cell, "width", nat_width, NULL);
+        /* Overlay scrollbars only show while scrolling: a few pixels are
+         * enough, reserving the full width made the eject column huge. */
+        g_object_set (cell, "width", MIN (nat_width, 6), "xpad", 0, NULL);
     } else {
-        g_object_set (cell, "width", 2, NULL);
+        g_object_set (cell, "width", 2, "xpad", 0, NULL);
     }
 
     expander_pad_column = GTK_TREE_VIEW_COLUMN (gtk_tree_view_column_new());
