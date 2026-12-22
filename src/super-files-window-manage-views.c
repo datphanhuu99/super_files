@@ -46,6 +46,9 @@
 #include <eel/eel-stock-dialogs.h>
 #include <eel/eel-string.h>
 #include <eel/eel-vfs-extensions.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
 #include <gtk/gtk.h>
 #include <glib/gi18n.h>
 #include <libsuper-files-extension/super-files-location-widget-provider.h>
@@ -57,6 +60,7 @@
 #include <libsuper-files-private/super-files-metadata.h>
 #include <libsuper-files-private/super-files-module.h>
 #include <libsuper-files-private/super-files-monitor.h>
+#include <libsuper-files-private/super-files-progress-info-manager.h>
 #include <libsuper-files-private/super-files-mount-operation.h>
 #include <libsuper-files-private/super-files-search-directory.h>
 
@@ -1728,6 +1732,85 @@ cancel_location_change (SuperFilesWindowSlot *slot)
         end_location_change (slot);
 }
 
+/* gvfs caches the D-Bus name of each mount's backend process and only drops
+ * it when a peer-to-peer connection closes. If the backend restarts (e.g. a
+ * phone is unplugged and plugged back in) the cache can keep pointing at the
+ * dead name for the lifetime of this process; no public API flushes it. */
+static gboolean
+is_stale_gvfs_backend_error (GError *error)
+{
+	return error != NULL &&
+	       (g_error_matches (error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+	        (error->message != NULL &&
+	         strstr (error->message, "was not provided by any .service files") != NULL));
+}
+
+static gboolean
+has_running_file_operations (void)
+{
+	SuperFilesProgressInfoManager *manager;
+	GList *l;
+	gboolean running = FALSE;
+
+	manager = super_files_progress_info_manager_new ();
+	for (l = super_files_progress_info_manager_get_all_infos (manager); l != NULL; l = l->next) {
+		if (!super_files_progress_info_get_is_finished (l->data)) {
+			running = TRUE;
+			break;
+		}
+	}
+	g_object_unref (manager);
+
+	return running;
+}
+
+/* Replace this process with a fresh one (empty gvfs mount cache) that opens @location. */
+static void
+restart_for_location (GFile *location)
+{
+	char *argv[3];
+
+	argv[0] = g_file_read_link ("/proc/self/exe", NULL);
+	if (argv[0] == NULL) {
+		argv[0] = g_strdup ("super-files");
+	}
+	argv[1] = g_file_get_uri (location);
+	argv[2] = NULL;
+
+	execvp (argv[0], argv);
+
+	g_warning ("Could not restart Super Files: %s", g_strerror (errno));
+	g_free (argv[0]);
+	g_free (argv[1]);
+}
+
+static void
+offer_restart_for_stale_backend (SuperFilesWindow *window, GFile *location,
+				 const char *uri_for_display)
+{
+	char *primary;
+	char *secondary;
+	int response;
+
+	primary = g_strdup_printf (_("Could not display \"%s\"."), uri_for_display);
+	secondary = g_strconcat (_("The device was reconnected but Super Files still holds the old connection. "
+				   "Restart Super Files to open it again."),
+				 has_running_file_operations ()
+				 ? _("\n\nFile operations are still running; restarting will cancel them.")
+				 : "",
+				 NULL);
+
+	response = eel_run_simple_dialog (GTK_WIDGET (window), FALSE, GTK_MESSAGE_WARNING,
+					  primary, secondary,
+					  _("_Cancel"), _("_Restart"), NULL);
+	g_free (primary);
+	g_free (secondary);
+
+	if (response == 1) {
+		restart_for_location (location);
+	}
+}
+
 static void
 display_view_selection_failure (SuperFilesWindow *window, SuperFilesFile *file,
 				GFile *location, GError *error)
@@ -1747,6 +1830,12 @@ display_view_selection_failure (SuperFilesWindow *window, SuperFilesFile *file,
 	uri_for_display = eel_str_middle_truncate
 		(full_uri_for_display, MAX_URI_IN_DIALOG_LENGTH);
 	g_free (full_uri_for_display);
+
+	if (is_stale_gvfs_backend_error (error)) {
+		offer_restart_for_stale_backend (window, location, uri_for_display);
+		g_free (uri_for_display);
+		return;
+	}
 
 	error_message = NULL;
 	detail_message = NULL;
