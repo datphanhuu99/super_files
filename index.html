@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>super_files — Phan Huu Dat</title>
+<meta name="description" content="Fork of Linux Mint Nemo with an Open SSH Terminal Here action for remote SFTP folders.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="detail oss">
+<div class="wrap">
+<a class="back" href="https://datphanhuu99.github.io/portfolio/">← Phan Huu Dat · Portfolio</a>
+
+<header>
+  <h1>super_files</h1>
+  <p class="tagline">Fork of Linux Mint Nemo with an Open SSH Terminal Here action for remote SFTP folders.</p>
+  <nav><a class="primary" href="https://github.com/datphanhuu99/super_files">View on GitHub ↗</a></nav>
+  <ul class="tags"><li>Nemo</li><li>Linux</li><li>GTK</li><li>Fork</li></ul>
+</header>
+
+
+<h2><span class="n">01</span> / Features</h2><ul class="grid"><li><h3>Open SSH Terminal Here</h3><p>Right-click an SFTP folder or its background to open a terminal with OpenSSH, already in that remote directory.</p></li><li><h3>No saved credentials</h3><p>Uses OpenSSH keys, agent and prompts; it does not reuse the GVfs SFTP password.</p></li><li><h3>Install without rebuilding</h3><p>Copy the helper script and two .nemo_action files into your Nemo actions directory.</p></li></ul>
+<h2><span class="n">02</span> / Install the action</h2><pre><code>mkdir -p ~/.local/share/nemo/actions
+install -m 755 files/usr/share/nemo/actions/nemo-ssh-terminal.py ~/.local/share/nemo/actions/
+install -m 644 files/usr/share/nemo/actions/ssh-terminal-*.nemo_action ~/.local/share/nemo/actions/</code></pre>
+<p class="note">Requires ssh, Python 3 with PyGObject and a terminal supported by GIO.</p>
+
+<footer><span>Open source · <a href="https://github.com/datphanhuu99/super_files">github.com/datphanhuu99/super_files</a></span><span><a href="https://datphanhuu99.github.io/portfolio/#open-source">More projects →</a></span></footer>
+</div>
+</body>
+</html>
