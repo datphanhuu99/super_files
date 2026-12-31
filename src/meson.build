@@ -58,6 +58,7 @@ superFilesCommon_sources = [
   'super-files-previewer.c',
   'super-files-preview-pane.c',
   'super-files-editor-pane.c',
+  'super-files-editor-search.c',
   'super-files-progress-info-widget.c',
   'super-files-progress-ui-handler.c',
   'super-files-properties-window.c',

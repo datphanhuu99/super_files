@@ -58,7 +58,7 @@ test('Content Search test',
 
 test('Editor Pane test',
   executable('test-super-files-editor-pane',
-    [ 'test-super-files-editor-pane.c', '../src/super-files-editor-pane.c' ],
+    [ 'test-super-files-editor-pane.c', '../src/super-files-editor-pane.c', '../src/super-files-editor-search.c' ],
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, gtksourceview ],
   ),

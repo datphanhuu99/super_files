@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "super-files-editor-pane.h"
+#include "super-files-editor-search.h"
 
 static void
 spin (void)
@@ -226,6 +227,133 @@ test_save_deleted (void)
 }
 
 static void
+wait_count (SuperFilesEditorSearch *search, int expected)
+{
+    GtkSourceSearchContext *ctx = super_files_editor_search_get_context (search);
+
+    for (int i = 0; i < 1000 && gtk_source_search_context_get_occurrences_count (ctx) != expected; i++) {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (2000);
+    }
+}
+
+static void
+select_text (GtkTextBuffer *buf, const char *needle)
+{
+    GtkTextIter s, e, from;
+
+    gtk_text_buffer_get_start_iter (buf, &from);
+    g_assert_true (gtk_text_iter_forward_search (&from, needle, 0, &s, &e, NULL));
+    gtk_text_buffer_select_range (buf, &s, &e);
+}
+
+/* find: count "n/total", next/previous with wrap, case, whole word, regex and its error */
+static void
+test_search (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("foo Foo foobar\nfoo\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (super_files_editor_pane_get_search (p));
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (p);
+    GtkTextIter s, e;
+
+    super_files_editor_search_set_text (search, "foo");
+    wait_count (search, 4);          /* foo, Foo, foobar, foo */
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "1/4");
+
+    super_files_editor_search_next (search);
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "2/4");
+    super_files_editor_search_previous (search);
+    super_files_editor_search_previous (search);   /* wraps to the last */
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "4/4");
+    g_assert_true (gtk_text_buffer_get_selection_bounds (buf, &s, &e));
+    g_assert_cmpint (gtk_text_iter_get_line (&s), ==, 1);
+
+    gtk_source_search_settings_set_case_sensitive (super_files_editor_search_get_settings (search), TRUE);
+    wait_count (search, 3);
+    gtk_source_search_settings_set_at_word_boundaries (super_files_editor_search_get_settings (search), TRUE);
+    wait_count (search, 2);
+
+    gtk_source_search_settings_set_case_sensitive (super_files_editor_search_get_settings (search), FALSE);
+    gtk_source_search_settings_set_at_word_boundaries (super_files_editor_search_get_settings (search), FALSE);
+    gtk_source_search_settings_set_regex_enabled (super_files_editor_search_get_settings (search), TRUE);
+    super_files_editor_search_set_text (search, "fo+(");   /* broken regex */
+    for (int i = 0; i < 500 && gtk_source_search_context_get_regex_error (super_files_editor_search_get_context (search)) == NULL; i++) {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (2000);
+    }
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "Invalid regex");
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+/* the current selection becomes the pattern; replace one, replace all = one undo step */
+static void
+test_replace (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("a1 b a2 c a3\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (super_files_editor_pane_get_search (p));
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (p);
+    GtkTextIter s, e;
+    g_autofree char *text = NULL;
+
+    select_text (buf, "b");
+    super_files_editor_search_show (search, TRUE);
+    super_files_editor_search_set_replacement (search, "XX");
+    wait_count (search, 1);
+    super_files_editor_search_replace_one (search);
+    gtk_text_buffer_get_bounds (buf, &s, &e);
+    text = gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+    g_assert_cmpstr (text, ==, "a1 XX a2 c a3\n");
+
+    super_files_editor_search_set_text (search, "a");
+    wait_count (search, 3);
+    super_files_editor_search_set_replacement (search, "Z");
+    super_files_editor_search_replace_all (search);
+    g_free (text);
+    gtk_text_buffer_get_bounds (buf, &s, &e);
+    text = gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+    g_assert_cmpstr (text, ==, "Z1 XX Z2 c Z3\n");
+
+    gtk_source_buffer_undo (GTK_SOURCE_BUFFER (buf));        /* one undo reverts all three */
+    g_free (text);
+    gtk_text_buffer_get_bounds (buf, &s, &e);
+    text = gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+    g_assert_cmpstr (text, ==, "a1 XX a2 c a3\n");
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+/* read-only documents cannot be replaced into */
+static void
+test_replace_read_only (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("a b\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (super_files_editor_pane_get_search (p));
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (p);
+    GtkTextIter s, e;
+    g_autofree char *text = NULL;
+
+    super_files_editor_search_set_read_only (search, TRUE);
+    super_files_editor_search_set_text (search, "a");
+    super_files_editor_search_set_replacement (search, "Q");
+    super_files_editor_search_replace_all (search);
+    gtk_text_buffer_get_bounds (buf, &s, &e);
+    text = gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+    g_assert_cmpstr (text, ==, "a b\n");
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+static void
 test_refuse_latin1 (void)
 {
     g_autofree char *path = NULL;
@@ -234,7 +362,7 @@ test_refuse_latin1 (void)
     int fd = g_file_open_tmp ("sfeditorXXXXXX.txt", &path, NULL);
 
     close (fd);
-    g_file_set_contents (path, "caf\xe9 cr\xe8me br\xfbl\xe9e et du texte latin\n", -1, NULL);
+    g_file_set_contents (path, "caf\xe9 cr\xe8me br\xfbl\xe9" "e et du texte latin\n", -1, NULL);
     file = g_file_new_for_path (path);
     super_files_editor_pane_open (SUPER_FILES_EDITOR_PANE (pane), file);
     for (int i = 0; i < 100; i++) {
@@ -286,5 +414,8 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/close-asks", test_close_asks);
     g_test_add_func ("/editor-pane/save-conflict", test_save_conflict);
     g_test_add_func ("/editor-pane/save-deleted", test_save_deleted);
+    g_test_add_func ("/editor-pane/search", test_search);
+    g_test_add_func ("/editor-pane/replace", test_replace);
+    g_test_add_func ("/editor-pane/replace-read-only", test_replace_read_only);
     return g_test_run ();
 }

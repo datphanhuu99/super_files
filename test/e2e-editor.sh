@@ -6,7 +6,20 @@ set -u
 ROOT=/mnt/workspace/datphan/project
 TAR=$ROOT/_out/super_file/super-files-latest.tar.gz
 D=97; T=$(mktemp -d /tmp/sf-e2e.XXXXXX); mkdir -p "$T/root" "$T/data"; chmod 777 "$T/data"
-fail() { echo "FAIL: $*"; xwd -root -display :$D -silent 2>/dev/null | convert xwd:- /tmp/sf-e2e-fail.png 2>/dev/null || ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :$D -frames:v 1 /tmp/sf-e2e-fail.png; docker rm -f sf-e2e >/dev/null 2>&1; kill $XPID 2>/dev/null; exit 1; }
+fail() { echo "FAIL: $*"; xwd -root -display :$D -silent 2>/dev/null | convert xwd:- /tmp/sf-e2e-fail.png 2>/dev/null || ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :$D -frames:v 1 /tmp/sf-e2e-fail.png; # --- tìm/thay (TL-22): Ctrl+F, Enter, Esc trả focus, Ctrl+H thay tất cả ---
+save() { xdotool key ctrl+s; sleep 2; }
+xdotool mousemove 900 400 click 1; sleep 0.5
+xdotool key ctrl+f; sleep 0.5; xdotool type "ZZ"; sleep 0.5; xdotool key Return; sleep 0.5; xdotool key Escape; sleep 0.5
+xdotool type "Y"; sleep 0.5; save      # Esc trả focus về editor; chữ gõ thay vùng đang chọn (ZZ)
+grep -q Y "$T/data/a.txt" && ! grep -q ZZ "$T/data/a.txt" || fail "Ctrl+F/Esc: Y chưa thay ZZ (focus không về editor?)"
+xdotool key ctrl+h; sleep 0.5; xdotool type "Y"; sleep 0.5
+xdotool mousemove 735 144 click 1; xdotool type "Q"; sleep 0.5          # ô thay
+xdotool mousemove 1037 144 click 1; sleep 1                              # Replace All
+save
+grep -q Q "$T/data/a.txt" && ! grep -q Y "$T/data/a.txt" || fail "Ctrl+H Replace All không thay Y bằng Q"
+xdotool key Escape; sleep 0.5; xdotool type "!"; save
+grep -q '!' "$T/data/a.txt" || fail "Esc từ ô thay không trả focus về editor"
+docker rm -f sf-e2e >/dev/null 2>&1; kill $XPID 2>/dev/null; exit 1; }
 tar -xzf "$TAR" -C "$T/root" || fail "không giải nén $TAR"
 printf 'hello\n' > "$T/data/a.txt"; chmod 666 "$T/data/a.txt"
 Xvfb :$D -screen 0 1280x800x24 >/dev/null 2>&1 & XPID=$!; sleep 2

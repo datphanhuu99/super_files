@@ -2,6 +2,7 @@
 
 #include <config.h>
 #include "super-files-editor-pane.h"
+#include "super-files-editor-search.h"
 #include <gtksourceview/gtksource.h>
 #include <glib/gi18n.h>
 #include <string.h>
@@ -16,6 +17,7 @@ struct _SuperFilesEditorPane {
     GtkWidget *scrolled;
     GtkSourceBuffer *buffer;
     GtkWidget *info_label;
+    GtkWidget *search;
     GtkCssProvider *css;
 
     GFile *location;
@@ -176,6 +178,7 @@ reject (SuperFilesEditorPane *pane, const char *message)
     clear_document (pane);
     set_title_text (pane, name, FALSE, FALSE);
     gtk_widget_hide (pane->scrolled);
+    gtk_widget_hide (pane->search);
     set_info (pane, message, TRUE);
 }
 
@@ -321,6 +324,7 @@ load_contents_cb (GObject *source, GAsyncResult *res, gpointer user_data)
     gtk_source_buffer_set_language (pane->buffer, lang);
 
     gtk_text_view_set_editable (GTK_TEXT_VIEW (pane->source_view), !pane->read_only);
+    super_files_editor_search_set_read_only (SUPER_FILES_EDITOR_SEARCH (pane->search), pane->read_only);
     gtk_widget_set_sensitive (pane->source_view, TRUE);
     gtk_widget_show (pane->scrolled);
     set_info (pane, pane->read_only ? _("This file is read only.") : NULL, FALSE);
@@ -588,6 +592,12 @@ super_files_editor_pane_get_modified (SuperFilesEditorPane *pane)
     return gtk_text_buffer_get_modified (GTK_TEXT_BUFFER (pane->buffer));
 }
 
+GtkWidget *
+super_files_editor_pane_get_search (SuperFilesEditorPane *pane)
+{
+    return pane->search;
+}
+
 gboolean
 super_files_editor_pane_is_busy (SuperFilesEditorPane *pane)
 {
@@ -636,6 +646,31 @@ view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
         (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
         super_files_editor_pane_save (pane);
         return TRUE;
+    }
+    if (pane->location != NULL && !pane->loading) {
+        SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (pane->search);
+        gboolean shift = (event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_SHIFT_MASK;
+
+        if ((event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_CONTROL_MASK) {
+            if (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F) {
+                super_files_editor_search_show (search, FALSE);
+                return TRUE;
+            }
+            if (event->keyval == GDK_KEY_h || event->keyval == GDK_KEY_H) {
+                super_files_editor_search_show (search, TRUE);
+                return TRUE;
+            }
+        }
+        if (event->keyval == GDK_KEY_F3 && ((event->state & gtk_accelerator_get_default_mod_mask ()) == 0 || shift)) {
+            if (!gtk_widget_get_visible (pane->search)) {
+                super_files_editor_search_show (search, FALSE);
+            } else if (shift) {
+                super_files_editor_search_previous (search);
+            } else {
+                super_files_editor_search_next (search);
+            }
+            return TRUE;
+        }
     }
     return FALSE;
 }
@@ -719,6 +754,10 @@ super_files_editor_pane_init (SuperFilesEditorPane *pane)
     g_signal_connect_object (gtk_settings_get_default (), "notify::gtk-theme-name",
                              G_CALLBACK (theme_changed_cb), pane, 0);
 
+    pane->search = super_files_editor_search_new ();
+    super_files_editor_search_set_view (SUPER_FILES_EDITOR_SEARCH (pane->search), GTK_SOURCE_VIEW (pane->source_view));
+    gtk_box_pack_start (GTK_BOX (pane), pane->search, FALSE, FALSE, 2);
+
     pane->scrolled = gtk_scrolled_window_new (NULL, NULL);
     gtk_container_add (GTK_CONTAINER (pane->scrolled), pane->source_view);
     gtk_box_pack_start (GTK_BOX (pane), pane->scrolled, TRUE, TRUE, 0);
@@ -726,6 +765,7 @@ super_files_editor_pane_init (SuperFilesEditorPane *pane)
     /* Show the children but not the pane itself: the window shows it on F4. */
     gtk_widget_show_all (header);
     gtk_widget_show_all (pane->scrolled);
+    /* the search bar stays hidden until Ctrl+F / Ctrl+H */
 
     apply_style_scheme (pane);
 }
