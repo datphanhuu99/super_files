@@ -125,6 +125,13 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
+                <property name="title" translatable="yes" context="shortcut window">Edit the selected file in the side editor</property>
+                <property name="accelerator">F4</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
+                <property name="visible">True</property>
                 <property name="title" translatable="yes" context="shortcut window">Open in Terminal</property>
                 <property name="accelerator">&lt;shift&gt;F4</property>
               </object>

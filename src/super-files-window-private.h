@@ -105,6 +105,11 @@ struct SuperFilesWindowDetails
         /* embedded editor pane (F4) */
         GtkWidget *editor_paned;
         GtkWidget *editor_pane;
+        double editor_ratio;
+        gboolean editor_adjusting;
+        gboolean editor_dragging;
+        guint editor_place_id;
+        int editor_last_width;
 
         /* preview pane */
         GtkWidget *preview_pane;

@@ -603,7 +603,12 @@ on_menu_selection_done (GtkMenuShell *menushell,
 	clear_menu_hide_delay (window);
 	window->details->menu_hide_delay_id = g_timeout_add (0, (GSourceFunc) hide_menu_on_delay, window);
 }
+#define EDITOR_MIN_WIDTH 320
+#define EDITOR_DEFAULT_RATIO 0.55
 static void editor_paned_allocate_cb (GtkWidget *paned, GtkAllocation *allocation, gpointer user_data);
+static void editor_paned_position_cb (GObject *paned, GParamSpec *pspec, gpointer user_data);
+static void editor_saved_cb (SuperFilesEditorPane *editor, gpointer user_data);
+static gboolean editor_paned_button_cb (GtkWidget *paned, GdkEventButton *event, gpointer user_data);
 
 static void preview_pane_selection_changed_callback (SuperFilesView *view, SuperFilesWindow *window);
 static void slot_location_changed_callback (SuperFilesWindowSlot *slot, const char *from_uri, const char *to_uri, SuperFilesWindow *window);
@@ -813,8 +818,17 @@ super_files_window_constructed (GObject *self)
         gtk_widget_set_no_show_all (window->details->editor_pane, TRUE);
         gtk_paned_pack2 (GTK_PANED (window->details->editor_paned),
                          window->details->editor_pane, FALSE, FALSE);
+        window->details->editor_ratio = EDITOR_DEFAULT_RATIO;
         g_signal_connect (window->details->editor_paned, "size-allocate",
                           G_CALLBACK (editor_paned_allocate_cb), window);
+        g_signal_connect (window->details->editor_paned, "notify::position",
+                          G_CALLBACK (editor_paned_position_cb), window);
+        g_signal_connect (window->details->editor_paned, "button-press-event",
+                          G_CALLBACK (editor_paned_button_cb), window);
+        g_signal_connect (window->details->editor_paned, "button-release-event",
+                          G_CALLBACK (editor_paned_button_cb), window);
+        g_signal_connect (window->details->editor_pane, "saved",
+                          G_CALLBACK (editor_saved_cb), window);
         g_signal_connect_swapped (window->details->editor_pane, "close-request",
                                   G_CALLBACK (super_files_window_close_editor), window);
     }
@@ -966,6 +980,7 @@ super_files_window_destroy (GtkWidget *object)
     /* Keeps a position change during teardown from scheduling another width save */
     window->details->show_preview_pane = FALSE;
     g_clear_handle_id (&window->details->preview_pane_width_save_id, g_source_remove);
+    g_clear_handle_id (&window->details->editor_place_id, g_source_remove);
 
 	GTK_WIDGET_CLASS (super_files_window_parent_class)->destroy (object);
 
@@ -1335,9 +1350,21 @@ super_files_window_key_press_event (GtkWidget *widget,
 	 * (Ctrl+S, Ctrl+C...) win over the window accelerators. */
 	focus_widget = gtk_window_get_focus (GTK_WINDOW (widget));
 	if (window->details->editor_pane != NULL && focus_widget != NULL &&
-	    gtk_widget_is_ancestor (focus_widget, window->details->editor_pane) &&
-	    gtk_window_propagate_key_event (GTK_WINDOW (widget), event)) {
-		return TRUE;
+	    gtk_widget_is_ancestor (focus_widget, window->details->editor_pane)) {
+		guint state = event->state & gtk_accelerator_get_default_mod_mask ();
+
+		if (gtk_window_propagate_key_event (GTK_WINDOW (widget), event)) {
+			return TRUE;
+		}
+		/* File-manager shortcuts must not fire while typing text. */
+		if (event->keyval == GDK_KEY_F2 ||
+		    ((state & GDK_CONTROL_MASK) &&
+		     (event->keyval == GDK_KEY_l || event->keyval == GDK_KEY_L ||
+		      event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F ||
+		      event->keyval == GDK_KEY_h || event->keyval == GDK_KEY_H ||
+		      ((state & GDK_SHIFT_MASK) && (event->keyval == GDK_KEY_n || event->keyval == GDK_KEY_N))))) {
+			return TRUE;
+		}
 	}
 
 	active_slot = super_files_window_get_active_slot (window);
@@ -2245,16 +2272,82 @@ super_files_window_state_event (GtkWidget *widget,
 	return FALSE;
 }
 
+static gboolean
+editor_place_idle (gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+    GtkWidget *paned = window->details->editor_paned;
+    int width = gtk_widget_get_allocated_width (paned);
+    int editor_width, position;
+
+    window->details->editor_place_id = 0;
+    if (window->details->editor_pane == NULL || !gtk_widget_get_visible (window->details->editor_pane) ||
+        width <= 2 * EDITOR_MIN_WIDTH) {
+        return G_SOURCE_REMOVE;
+    }
+    editor_width = CLAMP ((int) (width * window->details->editor_ratio), EDITOR_MIN_WIDTH, width - EDITOR_MIN_WIDTH);
+    position = width - editor_width;
+    if (position != gtk_paned_get_position (GTK_PANED (paned))) {
+        window->details->editor_adjusting = TRUE;
+        gtk_paned_set_position (GTK_PANED (paned), position);
+        window->details->editor_adjusting = FALSE;
+    }
+    return G_SOURCE_REMOVE;
+}
+
 static void
 editor_paned_allocate_cb (GtkWidget *paned, GtkAllocation *allocation, gpointer user_data)
 {
     SuperFilesWindow *window = user_data;
 
-    /* first allocation after the pane was shown: start at about half the width */
-    if (g_object_get_data (G_OBJECT (paned), "sf-editor-placed") == NULL &&
-        gtk_widget_get_visible (window->details->editor_pane) && allocation->width > 1) {
-        g_object_set_data (G_OBJECT (paned), "sf-editor-placed", GINT_TO_POINTER (1));
-        gtk_paned_set_position (GTK_PANED (paned), allocation->width * 55 / 100);
+    /* keep the editor at the same share of the width (also on window resize);
+     * done from an idle because the paned ignores position changes mid-allocation */
+    if (allocation->width != window->details->editor_last_width &&
+        window->details->editor_place_id == 0 && gtk_widget_get_visible (window->details->editor_pane)) {
+        window->details->editor_last_width = allocation->width;
+        window->details->editor_place_id = g_idle_add (editor_place_idle, window);
+    }
+}
+
+static void
+editor_paned_position_cb (GObject *paned, GParamSpec *pspec, gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+    int width = gtk_widget_get_allocated_width (GTK_WIDGET (paned));
+
+    /* the user dragged the divider: remember the share */
+    if (window->details->editor_dragging && !window->details->editor_adjusting && width > 0 &&
+        gtk_widget_get_visible (window->details->editor_pane)) {
+        window->details->editor_ratio =
+            CLAMP ((double) (width - gtk_paned_get_position (GTK_PANED (paned))) / width, 0.1, 0.9);
+    }
+}
+
+static gboolean
+editor_paned_button_cb (GtkWidget *paned, GdkEventButton *event, gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+
+    window->details->editor_dragging = (event->type == GDK_BUTTON_PRESS);
+    return FALSE;
+}
+
+static void
+editor_saved_cb (SuperFilesEditorPane *editor, gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+    GFile *location = super_files_editor_pane_get_location (editor);
+    SuperFilesFile *file;
+
+    (void) window;
+    if (location == NULL) {
+        return;
+    }
+    /* refresh the size shown in the status bar */
+    file = super_files_file_get (location);
+    if (file != NULL) {
+        super_files_file_invalidate_all_attributes (file);
+        super_files_file_unref (file);
     }
 }
 
@@ -2269,8 +2362,9 @@ super_files_window_edit_file (SuperFilesWindow *window, GFile *location)
     editor = SUPER_FILES_EDITOR_PANE (window->details->editor_pane);
 
     if (!gtk_widget_get_visible (window->details->editor_pane)) {
-        gtk_widget_show_all (window->details->editor_pane);
-        g_object_set_data (G_OBJECT (window->details->editor_paned), "sf-editor-placed", NULL);
+        /* shown below */
+        gtk_widget_show (window->details->editor_pane);
+        window->details->editor_last_width = 0;
         gtk_widget_queue_resize (window->details->editor_paned);
     }
     super_files_editor_pane_open (editor, location);
@@ -2289,7 +2383,7 @@ super_files_window_close_editor (SuperFilesWindow *window)
     if (!super_files_window_editor_showing (window)) {
         return TRUE;
     }
-    if (!super_files_editor_pane_confirm_close (SUPER_FILES_EDITOR_PANE (window->details->editor_pane))) {
+    if (!super_files_editor_pane_confirm_close (SUPER_FILES_EDITOR_PANE (window->details->editor_pane), FALSE)) {
         return FALSE;
     }
     gtk_widget_hide (window->details->editor_pane);

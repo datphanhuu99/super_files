@@ -539,6 +539,13 @@ super_files_application_quit (SuperFilesApplication *self)
 {
 	GApplication *app = G_APPLICATION (self);
 
+	/* Do not quit over unsaved text in an embedded editor */
+	for (GList *w = gtk_application_get_windows (GTK_APPLICATION (app)); w != NULL; w = w->next) {
+		if (SUPER_FILES_IS_WINDOW (w->data) && !super_files_window_close_editor (SUPER_FILES_WINDOW (w->data))) {
+			return;
+		}
+	}
+
     /* Run desktop or -main specific destruction - namely tearing down the
      * desktop manager before our g_list_foreach below takes out its windows.
      */

@@ -66,6 +66,155 @@ test_load_edit_save (void)
     g_unlink (path);
 }
 
+static GtkWidget *
+open_temp (const char *content, char **path_out)
+{
+    GtkWidget *pane = super_files_editor_pane_new ();
+    g_autoptr(GFile) file = NULL;
+    int fd = g_file_open_tmp ("sfeditorXXXXXX.txt", path_out, NULL);
+
+    close (fd);
+    g_file_set_contents (*path_out, content, -1, NULL);
+    file = g_file_new_for_path (*path_out);
+    g_object_ref_sink (pane);
+    super_files_editor_pane_open (SUPER_FILES_EDITOR_PANE (pane), file);
+    wait_until_loaded (SUPER_FILES_EDITOR_PANE (pane), 3000);
+    return pane;
+}
+
+static void
+wait_idle (SuperFilesEditorPane *pane)
+{
+    for (int i = 0; i < 1000 && super_files_editor_pane_is_busy (pane); i++) {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (2000);
+    }
+}
+
+/* Text typed while the write is in flight must stay marked as unsaved. */
+static void
+test_modified_during_save (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("one\n", &path);
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (SUPER_FILES_EDITOR_PANE (pane));
+
+    gtk_text_buffer_insert_at_cursor (buf, "two\n", -1);
+    super_files_editor_pane_save (SUPER_FILES_EDITOR_PANE (pane));
+    gtk_text_buffer_insert_at_cursor (buf, "three\n", -1);   /* before the callback runs */
+    wait_idle (SUPER_FILES_EDITOR_PANE (pane));
+    g_assert_true (super_files_editor_pane_get_modified (SUPER_FILES_EDITOR_PANE (pane)));
+
+    super_files_editor_pane_save (SUPER_FILES_EDITOR_PANE (pane));
+    wait_idle (SUPER_FILES_EDITOR_PANE (pane));
+    g_assert_false (super_files_editor_pane_get_modified (SUPER_FILES_EDITOR_PANE (pane)));
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+static int prompts;
+static SuperFilesEditorChoice next_choice;
+static SuperFilesEditorPrompt last_kind;
+
+static SuperFilesEditorChoice
+fake_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind, const char *name, gpointer data)
+{
+    prompts++;
+    last_kind = kind;
+    return next_choice;
+}
+
+/* Closing (window, tab, Ctrl+W...) with unsaved text must ask first. */
+static void
+test_close_asks (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("abc\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (p);
+
+    super_files_editor_pane_set_prompt_func (p, fake_prompt, NULL);
+    prompts = 0;
+    g_assert_true (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_cmpint (prompts, ==, 0);
+
+    gtk_text_buffer_insert_at_cursor (buf, "x", -1);
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    g_assert_false (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_CLOSE);
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_DISCARD;
+    g_assert_true (super_files_editor_pane_confirm_close (p, TRUE));
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER);
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_SAVE;
+    g_assert_true (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_false (super_files_editor_pane_get_modified (p));
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+/* File changed on disk after loading: saving must ask, not clobber silently. */
+static void
+test_save_conflict (void)
+{
+    g_autofree char *path = NULL;
+    g_autofree char *contents = NULL;
+    GtkWidget *pane = open_temp ("orig\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    GtkTextBuffer *buf = super_files_editor_pane_get_buffer (p);
+
+    super_files_editor_pane_set_prompt_func (p, fake_prompt, NULL);
+    g_usleep (20000);
+    g_file_set_contents (path, "changed outside\n", -1, NULL);
+
+    gtk_text_buffer_insert_at_cursor (buf, "mine\n", -1);
+    prompts = 0;
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    super_files_editor_pane_save (p);
+    wait_idle (p);
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_CONFLICT);
+    g_assert_true (super_files_editor_pane_get_modified (p));
+    g_file_get_contents (path, &contents, NULL, NULL);
+    g_assert_cmpstr (contents, ==, "changed outside\n");
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_SAVE;   /* overwrite */
+    super_files_editor_pane_save (p);
+    wait_idle (p);
+    g_assert_false (super_files_editor_pane_get_modified (p));
+    g_free (contents);
+    g_file_get_contents (path, &contents, NULL, NULL);
+    g_assert_nonnull (strstr (contents, "mine"));
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+static void
+test_refuse_latin1 (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    g_autoptr(GFile) file = NULL;
+    int fd = g_file_open_tmp ("sfeditorXXXXXX.txt", &path, NULL);
+
+    close (fd);
+    g_file_set_contents (path, "caf\xe9 cr\xe8me br\xfbl\xe9e et du texte latin\n", -1, NULL);
+    file = g_file_new_for_path (path);
+    super_files_editor_pane_open (SUPER_FILES_EDITOR_PANE (pane), file);
+    for (int i = 0; i < 100; i++) {
+        spin ();
+        g_usleep (2000);
+    }
+    g_assert_cmpint (gtk_text_buffer_get_char_count (super_files_editor_pane_get_buffer (SUPER_FILES_EDITOR_PANE (pane))), ==, 0);
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
 static void
 test_refuse_binary (void)
 {
@@ -101,5 +250,9 @@ main (int argc, char **argv)
     g_test_init (&argc, &argv, NULL);
     g_test_add_func ("/editor-pane/load-edit-save", test_load_edit_save);
     g_test_add_func ("/editor-pane/refuse-binary", test_refuse_binary);
+    g_test_add_func ("/editor-pane/refuse-latin1", test_refuse_latin1);
+    g_test_add_func ("/editor-pane/modified-during-save", test_modified_during_save);
+    g_test_add_func ("/editor-pane/close-asks", test_close_asks);
+    g_test_add_func ("/editor-pane/save-conflict", test_save_conflict);
     return g_test_run ();
 }

@@ -27,3 +27,7 @@ Cài bản build, chạy `super-files` trên Cinnamon/X11. Chụp: `import -wind
 
 ## Lệch chuẩn
 Fork Nemo: giữ style/tên upstream; chỉ áp chuẩn cho phần thêm (SSH terminal, đổi tên super-files). Remote: `dat`, `forgejo`.
+
+## Test/E2E (editor nhúng, TL-21)
+- Test C cần display: `DISPLAY=:99 build/test/test-super-files-editor-pane` (hoặc `xvfb-run -a meson test -C build "Editor Pane test"`). Build chuẩn: `_docker/build.sh super_file`; chạy test trong builder cần mount source đúng đường dẫn thật + `-v build-work:/work`.
+- E2E tay: Xvfb riêng, chạy `super-files --no-desktop <dir>`, F4 mở file, Ctrl+S lưu, Ctrl+W khi chưa lưu phải hỏi; ảnh bằng `xwd -id`.

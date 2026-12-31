@@ -7574,6 +7574,23 @@ action_open_containing_folder_callback (GtkAction *action,
 }
 
 static void
+action_edit_in_pane_callback (GtkAction *action, gpointer callback_data)
+{
+	SuperFilesView *view = SUPER_FILES_VIEW (callback_data);
+	GtkWindow *window = super_files_view_get_containing_window (view);
+	GList *selection = super_files_view_get_selection (view);
+
+	if (SUPER_FILES_IS_WINDOW (window) && selection != NULL && selection->next == NULL &&
+	    !super_files_file_is_directory (selection->data)) {
+		GFile *location = super_files_file_get_location (selection->data);
+
+		super_files_window_edit_file (SUPER_FILES_WINDOW (window), location);
+		g_object_unref (location);
+	}
+	super_files_file_list_free (selection);
+}
+
+static void
 action_open_in_terminal_callback(GtkAction *action,
 				  gpointer callback_data)
 {
@@ -8582,6 +8599,10 @@ static const GtkActionEntry directory_view_entries[] = {
   /* label, accelerator */       N_("Open in New _Tab"), "<control><shift>t",
   /* tooltip */                  N_("Open each selected item in a new tab"),
 				 G_CALLBACK (action_open_new_tab_callback) },
+  /* name, stock id */         { "EditInPane", NULL,
+  /* label, accelerator */       N_("Edit in Pane"), NULL,
+  /* tooltip */                  N_("Edit the selected file in the side editor (F4)"),
+				 G_CALLBACK (action_edit_in_pane_callback) },
   /* name, stock id */         { SUPER_FILES_ACTION_OPEN_IN_TERMINAL, "xsi-utilities-terminal-symbolic",
   /* label, accelerator */       N_("Open in Terminal"), "<shift>F4",
   /* tooltip */                  N_("Open terminal in the selected folder"),
@@ -10053,6 +10074,10 @@ real_update_menus (SuperFilesView *view)
     action = gtk_action_group_get_action (view->details->dir_action_group,
                                          SUPER_FILES_ACTION_OPEN_IN_TERMINAL);
     gtk_action_set_visible (action, no_selection_or_one_dir);
+
+    action = gtk_action_group_get_action (view->details->dir_action_group, "EditInPane");
+    gtk_action_set_visible (action, selection_count == 1 && !selection_contains_directory &&
+                                    SUPER_FILES_IS_WINDOW (super_files_view_get_containing_window (view)));
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      SUPER_FILES_ACTION_NEW_FOLDER);

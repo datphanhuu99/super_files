@@ -678,9 +678,8 @@ action_edit_in_pane_callback (GtkAction *action,
     selection = super_files_view_get_selection (slot->content_view);
     if (selection != NULL && selection->next == NULL) {
         GFile *location = super_files_file_get_location (selection->data);
-        if (super_files_file_is_directory (selection->data)) {
-            super_files_window_close_editor (window);
-        } else {
+        /* folders are ignored; only a plain file opens in the editor */
+        if (!super_files_file_is_directory (selection->data)) {
             super_files_window_edit_file (window, location);
         }
         g_object_unref (location);

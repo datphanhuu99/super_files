@@ -1258,6 +1258,14 @@ super_files_window_pane_close_slot (SuperFilesWindowPane *pane,
 	if (!window)
 		return;
 
+	/* Closing the last slot of the last pane closes the window: the editor
+	 * may hold unsaved text, so it gets to veto. */
+	if (pane->slots != NULL && pane->slots->next == NULL &&
+	    !super_files_window_split_view_showing (window) &&
+	    !super_files_window_close_editor (window)) {
+		return;
+	}
+
 	if (pane->active_slot == slot) {
 		SuperFilesWindowSlot *next_slot;
 		next_slot = get_next_or_previous_slot (SUPER_FILES_WINDOW_PANE (pane));
