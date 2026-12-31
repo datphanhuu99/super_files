@@ -7,6 +7,7 @@
 #include <config.h>
 #include "super-files-editor-pane.h"
 #include "super-files-editor-search.h"
+#include "super-files-editor-multicursor.h"
 #include <gtksourceview/gtksource.h>
 #include <glib/gi18n.h>
 #include <string.h>
@@ -23,6 +24,7 @@ struct _SuperFilesEditorPane {
     GtkCssProvider *css;
     GtkCssProvider *tab_css;
     GList *docs;             /* Doc*, in tab order of creation (not of display) */
+    gboolean minimap;
 
     SuperFilesEditorPromptFunc prompt_func;
     gpointer prompt_data;
@@ -36,6 +38,8 @@ struct _Doc {
     GtkWidget *page;         /* notebook page: info label + scrolled view */
     GtkWidget *source_view;
     GtkWidget *scrolled;
+    GtkWidget *map;          /* GtkSourceMap */
+    SuperFilesEditorMulticursor *mc;
     GtkWidget *info_label;
     GtkWidget *tab_label;    /* text of the tab */
     GtkWidget *tab_box;
@@ -51,7 +55,7 @@ struct _Doc {
     guint change_count;      /* bumped on every buffer change, to spot edits made while saving */
 };
 
-enum { CLOSE_REQUEST, SAVED, MESSAGE, N_SIGNALS };
+enum { CLOSE_REQUEST, SAVED, MESSAGE, MINIMAP_CHANGED, N_SIGNALS };
 static guint signals[N_SIGNALS];
 
 G_DEFINE_TYPE (SuperFilesEditorPane, super_files_editor_pane, GTK_TYPE_BOX)
@@ -494,6 +498,9 @@ begin_load (Doc *doc, GFile *location)
     g_autoptr(GFile) loc = g_object_ref (location);
 
     clear_document (doc);
+    if (doc->mc != NULL) {
+        super_files_editor_multicursor_clear (doc->mc);
+    }
 
     gtk_source_buffer_begin_not_undoable_action (doc->buffer);
     gtk_text_buffer_set_text (GTK_TEXT_BUFFER (doc->buffer), "", 0);
@@ -758,6 +765,15 @@ tab_button_press_cb (GtkWidget *widget, GdkEventButton *event, gpointer user_dat
 
 static gboolean view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data);
 
+static gboolean
+view_button_press_cb (GtkWidget *widget, GdkEventButton *event, gpointer user_data)
+{
+    Doc *doc = user_data;
+
+    return doc->location != NULL && !doc->loading &&
+           super_files_editor_multicursor_handle_button (doc->mc, event);   /* Ctrl+click adds a cursor */
+}
+
 static void
 view_realize_cb (GtkWidget *widget, gpointer user_data)
 {
@@ -803,8 +819,25 @@ doc_new (SuperFilesEditorPane *pane)
 
     doc->scrolled = gtk_scrolled_window_new (NULL, NULL);
     gtk_container_add (GTK_CONTAINER (doc->scrolled), doc->source_view);
-    gtk_box_pack_start (GTK_BOX (doc->page), doc->scrolled, TRUE, TRUE, 0);
-    gtk_widget_show_all (doc->scrolled);
+    {
+        GtkWidget *body = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+
+        gtk_box_pack_start (GTK_BOX (body), doc->scrolled, TRUE, TRUE, 0);
+        /* minimap: follows the buffer's style scheme, so it is light/dark with the editor */
+        doc->map = gtk_source_map_new ();
+        gtk_source_map_set_view (GTK_SOURCE_MAP (doc->map), GTK_SOURCE_VIEW (doc->source_view));
+        gtk_widget_set_size_request (doc->map, 90, -1);
+        gtk_widget_set_no_show_all (doc->map, TRUE);
+        gtk_widget_set_visible (doc->map, pane->minimap);
+        gtk_style_context_add_class (gtk_widget_get_style_context (doc->map), "sf-editor");
+        gtk_style_context_add_provider (gtk_widget_get_style_context (doc->map), GTK_STYLE_PROVIDER (pane->css),
+                                        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        gtk_box_pack_start (GTK_BOX (body), doc->map, FALSE, FALSE, 0);
+        gtk_widget_show_all (body);
+        gtk_box_pack_start (GTK_BOX (doc->page), body, TRUE, TRUE, 0);
+    }
+    doc->mc = super_files_editor_multicursor_new (GTK_SOURCE_VIEW (doc->source_view));
+    g_signal_connect (doc->source_view, "button-press-event", G_CALLBACK (view_button_press_cb), doc);
     gtk_widget_show (doc->page);
 
     /* tab label: text + close button, middle click closes */
@@ -960,6 +993,33 @@ super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane)
 }
 
 void
+super_files_editor_pane_set_minimap (SuperFilesEditorPane *pane, gboolean show)
+{
+    if (pane->minimap == show) {
+        return;
+    }
+    pane->minimap = show;
+    for (GList *l = pane->docs; l != NULL; l = l->next) {
+        gtk_widget_set_visible (((Doc *) l->data)->map, show);
+    }
+    g_signal_emit (pane, signals[MINIMAP_CHANGED], 0, show);
+}
+
+gboolean
+super_files_editor_pane_get_minimap (SuperFilesEditorPane *pane)
+{
+    return pane->minimap;
+}
+
+SuperFilesEditorMulticursor *
+super_files_editor_pane_get_multicursor (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
+
+    return doc != NULL ? doc->mc : NULL;
+}
+
+void
 super_files_editor_pane_focus_editor (SuperFilesEditorPane *pane)
 {
     Doc *doc = current_doc (pane);
@@ -1096,6 +1156,16 @@ view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
         super_files_editor_pane_save (pane);
         return TRUE;
     }
+    if (state == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && (event->keyval == GDK_KEY_m || event->keyval == GDK_KEY_M)) {
+        super_files_editor_pane_set_minimap (pane, !pane->minimap);
+        return TRUE;
+    }
+    /* multiple cursors: Ctrl+D, Alt+Shift+Up/Down, and every editing key once there are extra cursors.
+     * The window's own Ctrl+D (bookmark) never fires while typing here. */
+    if (widget == doc->source_view && doc->location != NULL && !doc->loading &&
+        super_files_editor_multicursor_handle_key (doc->mc, event)) {
+        return TRUE;
+    }
     /* Ctrl+W closes the tab when the focus is in the editor (the window keeps Ctrl+W otherwise) */
     if (state == GDK_CONTROL_MASK && (event->keyval == GDK_KEY_w || event->keyval == GDK_KEY_W)) {
         super_files_editor_pane_close_tab (pane, gtk_notebook_page_num (GTK_NOTEBOOK (pane->notebook), doc->page));
@@ -1179,6 +1249,9 @@ super_files_editor_pane_class_init (SuperFilesEditorPaneClass *klass)
     signals[MESSAGE] = g_signal_new ("message", G_TYPE_FROM_CLASS (klass),
                                      G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                      G_TYPE_NONE, 1, G_TYPE_STRING);
+    signals[MINIMAP_CHANGED] = g_signal_new ("minimap-changed", G_TYPE_FROM_CLASS (klass),
+                                             G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
+                                             G_TYPE_NONE, 1, G_TYPE_BOOLEAN);
     signals[SAVED] = g_signal_new ("saved", G_TYPE_FROM_CLASS (klass),
                                    G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
                                    G_TYPE_NONE, 0);

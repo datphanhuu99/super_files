@@ -7,6 +7,7 @@
 #include <unistd.h>
 #include "super-files-editor-pane.h"
 #include "super-files-editor-search.h"
+#include "super-files-editor-multicursor.h"
 
 static void
 spin (void)
@@ -724,6 +725,260 @@ test_refused_no_tab (void)
     g_object_unref (pane);
 }
 
+/* ---- multi-cursor, on a plain GtkSourceView ---- */
+
+static GtkSourceView *
+mc_view (const char *text, SuperFilesEditorMulticursor **mc)
+{
+    GtkSourceView *view = GTK_SOURCE_VIEW (g_object_ref_sink (gtk_source_view_new ()));
+    GtkTextBuffer *buf = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+
+    gtk_text_buffer_set_text (buf, text, -1);
+    gtk_text_buffer_set_modified (buf, FALSE);
+    *mc = super_files_editor_multicursor_new (view);
+    return view;
+}
+
+static char *
+text_of (GtkSourceView *view)
+{
+    GtkTextBuffer *buf = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+    GtkTextIter s, e;
+
+    gtk_text_buffer_get_bounds (buf, &s, &e);
+    return gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+}
+
+static void
+place (GtkSourceView *view, int line, int col)
+{
+    GtkTextBuffer *buf = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+    GtkTextIter it;
+
+    gtk_text_buffer_get_iter_at_line_offset (buf, &it, line, col);
+    gtk_text_buffer_place_cursor (buf, &it);
+}
+
+static void
+add_at (SuperFilesEditorMulticursor *mc, GtkSourceView *view, int line, int col)
+{
+    GtkTextIter it;
+
+    gtk_text_buffer_get_iter_at_line_offset (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)), &it, line, col);
+    super_files_editor_multicursor_add_at (mc, &it);
+}
+
+static gboolean
+key (SuperFilesEditorMulticursor *mc, guint keyval, guint state)
+{
+    GdkEvent *ev = gdk_event_new (GDK_KEY_PRESS);
+    gboolean r;
+
+    ev->key.keyval = keyval;
+    ev->key.state = state;
+    r = super_files_editor_multicursor_handle_key (mc, &ev->key);
+    gdk_event_free (ev);
+    return r;
+}
+
+/* extra carets, typing/deleting in several places, ONE undo step for each keystroke */
+static void
+test_mc_edit_undo (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("aaa\nbbb\nccc\n", &mc);
+    GtkSourceBuffer *buf = GTK_SOURCE_BUFFER (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
+    g_autofree char *t = NULL;
+
+    place (view, 0, 0);
+    add_at (mc, view, 1, 0);
+    add_at (mc, view, 2, 0);
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 3);
+
+    g_assert_true (key (mc, GDK_KEY_X, GDK_SHIFT_MASK));          /* typed through the key hook */
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "Xaaa\nXbbb\nXccc\n");
+    gtk_source_buffer_undo (buf);                                  /* one undo reverts all three */
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "aaa\nbbb\nccc\n");
+
+    /* backspace / delete on every cursor */
+    place (view, 0, 0);                                            /* after an undo, start from a clean cursor set */
+    super_files_editor_multicursor_clear (mc);
+    add_at (mc, view, 1, 0);
+    add_at (mc, view, 2, 0);
+    super_files_editor_multicursor_insert_text (mc, "X");
+    super_files_editor_multicursor_backspace (mc);                 /* removes the X's */
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "aaa\nbbb\nccc\n");
+    super_files_editor_multicursor_delete (mc);                    /* removes the first char at each cursor */
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "aa\nbb\ncc\n");
+
+    super_files_editor_multicursor_newline (mc);
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "\naa\n\nbb\n\ncc\n");
+
+    g_object_unref (view);
+}
+
+/* Ctrl+D: word under the caret first, then each next occurrence; typing replaces all; one undo */
+static void
+test_mc_select_next (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("foo bar foo baz foo", &mc);
+    GtkSourceBuffer *buf = GTK_SOURCE_BUFFER (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
+    g_autofree char *t = NULL;
+
+    place (view, 0, 1);                                            /* inside the first "foo" */
+    g_assert_true (key (mc, GDK_KEY_d, GDK_CONTROL_MASK));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);   /* only the word is selected */
+    g_assert_true (key (mc, GDK_KEY_d, GDK_CONTROL_MASK));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    g_assert_true (key (mc, GDK_KEY_d, GDK_CONTROL_MASK));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 3);
+    key (mc, GDK_KEY_d, GDK_CONTROL_MASK);                         /* no more occurrences: unchanged */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 3);
+
+    super_files_editor_multicursor_insert_text (mc, "Q");
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "Q bar Q baz Q");
+    gtk_source_buffer_undo (buf);
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "foo bar foo baz foo");
+
+    g_assert_true (key (mc, GDK_KEY_Escape, 0));                   /* Esc: back to one cursor */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);
+    g_assert_false (key (mc, GDK_KEY_Escape, 0));                  /* nothing to do: not consumed */
+
+    g_object_unref (view);
+}
+
+/* two carets that meet become one; Alt+Shift+Down adds a caret below */
+static void
+test_mc_no_overlap_and_lines (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("abc\nde\nfghij\n", &mc);
+    g_autofree char *t = NULL;
+
+    place (view, 0, 1);
+    add_at (mc, view, 0, 2);
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    super_files_editor_multicursor_backspace (mc);                 /* removes "a" and "b": both carets land at 0 */
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "c\nde\nfghij\n");
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);   /* merged */
+
+    add_at (mc, view, 0, 0);                                       /* the primary caret is there already */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);
+    add_at (mc, view, 1, 1);
+    add_at (mc, view, 1, 1);                                       /* clicking an existing caret removes it */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);
+
+    place (view, 1, 2);
+    g_assert_true (key (mc, GDK_KEY_Down, GDK_MOD1_MASK | GDK_SHIFT_MASK));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    g_assert_true (key (mc, GDK_KEY_Up, GDK_MOD1_MASK | GDK_SHIFT_MASK));          /* above the last added one: line 1 = the primary line */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);    /* same spot as the primary: merged */
+
+    g_object_unref (view);
+}
+
+/* arrows / Home / End on every cursor */
+static void
+test_mc_move (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("abc\nabc\n", &mc);
+    GtkTextBuffer *buf = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+    g_autofree char *t = NULL;
+
+    place (view, 0, 1);
+    add_at (mc, view, 1, 1);
+    key (mc, GDK_KEY_Right, 0);
+    super_files_editor_multicursor_insert_text (mc, "-");
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "ab-c\nab-c\n");
+    key (mc, GDK_KEY_Home, 0);
+    super_files_editor_multicursor_insert_text (mc, ">");
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, ">ab-c\n>ab-c\n");
+    key (mc, GDK_KEY_End, 0);
+    key (mc, GDK_KEY_Left, 0);
+    super_files_editor_multicursor_insert_text (mc, "<");
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, ">ab-<c\n>ab-<c\n");
+    (void) buf;
+
+    g_object_unref (view);
+}
+
+/* a read-only view cannot be edited, but cursors can still be added */
+static void
+test_mc_read_only (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("aaa\nbbb\n", &mc);
+    g_autofree char *t = NULL;
+
+    gtk_text_view_set_editable (GTK_TEXT_VIEW (view), FALSE);
+    place (view, 0, 0);
+    add_at (mc, view, 1, 0);
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    super_files_editor_multicursor_insert_text (mc, "X");
+    super_files_editor_multicursor_backspace (mc);
+    super_files_editor_multicursor_delete (mc);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "aaa\nbbb\n");
+
+    g_object_unref (view);
+}
+
+/* minimap switch keeps its state across tabs and reports the change */
+static int minimap_events;
+
+static void
+minimap_cb (SuperFilesEditorPane *pane, gboolean show, gpointer data)
+{
+    minimap_events++;
+}
+
+static void
+test_minimap (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autoptr(GFile) a = temp_file (dir, "a.txt", "aaa\n");
+    g_autoptr(GFile) b = temp_file (dir, "b.txt", "bbb\n");
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    g_signal_connect (p, "minimap-changed", G_CALLBACK (minimap_cb), NULL);
+    minimap_events = 0;
+    g_assert_false (super_files_editor_pane_get_minimap (p));
+    super_files_editor_pane_open (p, a);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_set_minimap (p, TRUE);
+    super_files_editor_pane_set_minimap (p, TRUE);          /* no change, no event */
+    g_assert_cmpint (minimap_events, ==, 1);
+    super_files_editor_pane_open (p, b);                    /* a new tab keeps it on */
+    wait_tab_loaded (p, 1);
+    g_assert_true (super_files_editor_pane_get_minimap (p));
+    super_files_editor_pane_set_minimap (p, FALSE);
+    g_assert_cmpint (minimap_events, ==, 2);
+    g_assert_nonnull (super_files_editor_pane_get_multicursor (p));
+
+    g_object_unref (pane);
+}
+
 static void
 test_refuse_latin1 (void)
 {
@@ -781,6 +1036,12 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/load-edit-save", test_load_edit_save);
     g_test_add_func ("/editor-pane/refuse-binary", test_refuse_binary);
     g_test_add_func ("/editor-pane/refuse-latin1", test_refuse_latin1);
+    g_test_add_func ("/editor-pane/mc-edit-undo", test_mc_edit_undo);
+    g_test_add_func ("/editor-pane/mc-select-next", test_mc_select_next);
+    g_test_add_func ("/editor-pane/mc-no-overlap-and-lines", test_mc_no_overlap_and_lines);
+    g_test_add_func ("/editor-pane/mc-move", test_mc_move);
+    g_test_add_func ("/editor-pane/mc-read-only", test_mc_read_only);
+    g_test_add_func ("/editor-pane/minimap", test_minimap);
     g_test_add_func ("/editor-pane/tabs", test_tabs);
     g_test_add_func ("/editor-pane/close-tab-asks", test_close_tab_asks);
     g_test_add_func ("/editor-pane/close-all-lists", test_close_all_lists);

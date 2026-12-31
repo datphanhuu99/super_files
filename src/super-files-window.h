@@ -159,6 +159,8 @@ gboolean super_files_window_split_view_showing   (SuperFilesWindow *window);
 
 void     super_files_window_edit_file            (SuperFilesWindow *window, GFile *location);
 void     super_files_window_flash_status         (SuperFilesWindow *window, const char *message);
+void     super_files_window_set_editor_minimap   (SuperFilesWindow *window, gboolean show);
+gboolean super_files_window_editor_minimap_showing (SuperFilesWindow *window);
 gboolean super_files_window_editor_showing       (SuperFilesWindow *window);
 gboolean super_files_window_close_editor         (SuperFilesWindow *window);
 void     super_files_window_preview_pane_on      (SuperFilesWindow *window);

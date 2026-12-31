@@ -608,6 +608,7 @@ on_menu_selection_done (GtkMenuShell *menushell,
 static void editor_paned_allocate_cb (GtkWidget *paned, GtkAllocation *allocation, gpointer user_data);
 static void editor_paned_position_cb (GObject *paned, GParamSpec *pspec, gpointer user_data);
 static void editor_saved_cb (SuperFilesEditorPane *editor, gpointer user_data);
+static void editor_minimap_changed_cb (SuperFilesEditorPane *editor, gboolean show, gpointer user_data);
 static gboolean editor_paned_button_cb (GtkWidget *paned, GdkEventButton *event, gpointer user_data);
 
 static void preview_pane_selection_changed_callback (SuperFilesView *view, SuperFilesWindow *window);
@@ -829,6 +830,10 @@ super_files_window_constructed (GObject *self)
                           G_CALLBACK (editor_paned_button_cb), window);
         g_signal_connect_swapped (window->details->editor_pane, "message",
                                   G_CALLBACK (super_files_window_flash_status), window);
+        super_files_editor_pane_set_minimap (SUPER_FILES_EDITOR_PANE (window->details->editor_pane),
+                                             g_settings_get_boolean (super_files_preferences, SUPER_FILES_PREFERENCES_EDITOR_SHOW_MINIMAP));
+        g_signal_connect (window->details->editor_pane, "minimap-changed",
+                          G_CALLBACK (editor_minimap_changed_cb), window);
         g_signal_connect (window->details->editor_pane, "saved",
                           G_CALLBACK (editor_saved_cb), window);
         g_signal_connect_swapped (window->details->editor_pane, "close-request",
@@ -2339,6 +2344,30 @@ editor_paned_button_cb (GtkWidget *paned, GdkEventButton *event, gpointer user_d
 
     window->details->editor_dragging = (event->type == GDK_BUTTON_PRESS);
     return FALSE;
+}
+
+static void
+editor_minimap_changed_cb (SuperFilesEditorPane *editor, gboolean show, gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+
+    g_settings_set_boolean (super_files_preferences, SUPER_FILES_PREFERENCES_EDITOR_SHOW_MINIMAP, show);
+    super_files_window_update_show_hide_ui_elements (window);   /* syncs the menu check mark */
+}
+
+void
+super_files_window_set_editor_minimap (SuperFilesWindow *window, gboolean show)
+{
+    if (window->details->editor_pane != NULL) {
+        super_files_editor_pane_set_minimap (SUPER_FILES_EDITOR_PANE (window->details->editor_pane), show);
+    }
+}
+
+gboolean
+super_files_window_editor_minimap_showing (SuperFilesWindow *window)
+{
+    return window->details->editor_pane != NULL &&
+           super_files_editor_pane_get_minimap (SUPER_FILES_EDITOR_PANE (window->details->editor_pane));
 }
 
 static void

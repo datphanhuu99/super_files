@@ -661,6 +661,14 @@ action_split_view_callback (GtkAction *action,
 }
 
 static void
+action_editor_minimap_callback (GtkAction *action, gpointer user_data)
+{
+    SuperFilesWindow *window = SUPER_FILES_WINDOW (user_data);
+
+    super_files_window_set_editor_minimap (window, gtk_toggle_action_get_active (GTK_TOGGLE_ACTION (action)));
+}
+
+static void
 action_edit_in_pane_callback (GtkAction *action,
                               gpointer user_data)
 {
@@ -867,6 +875,8 @@ super_files_window_update_show_hide_ui_elements (SuperFilesWindow *window)
     action_group = super_files_window_get_main_action_group (window);
 
     sync_toggle_action (action_group, SUPER_FILES_ACTION_SHOW_HIDE_EXTRA_PANE, split_view_showing);
+    sync_toggle_action (action_group, SUPER_FILES_ACTION_EDITOR_MINIMAP,
+                        super_files_window_editor_minimap_showing (window));
     sync_toggle_action (action_group, SUPER_FILES_ACTION_SHOW_HIDE_PREVIEW_PANE,
                         super_files_window_preview_pane_showing (window));
 
@@ -1646,6 +1656,11 @@ static const GtkToggleActionEntry main_toggle_entries[] = {
   /* label, accelerator */   N_("E_xtra Pane"), "F3",
   /* tooltip */              N_("Open an extra folder view side-by-side"),
                              G_CALLBACK (action_split_view_callback),
+  /* is_active */            FALSE },
+  /* name, stock id */     { SUPER_FILES_ACTION_EDITOR_MINIMAP, NULL,
+  /* label, accelerator */   N_("Editor _Minimap"), "<control><shift>m",
+  /* tooltip */              N_("Show an overview of the whole file next to the side editor"),
+                             G_CALLBACK (action_editor_minimap_callback),
   /* is_active */            FALSE },
   /* name, stock id */     { SUPER_FILES_ACTION_SHOW_HIDE_PREVIEW_PANE, NULL,
   /* label, accelerator */   N_("_Preview Pane"), "F7",

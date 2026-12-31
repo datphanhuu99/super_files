@@ -91,6 +91,11 @@
       <summary>Use a GNOME Files style header bar</summary>
       <description>Put navigation, the path bar, search and view buttons in a client-side header bar with a main menu button, and hide the classic menu bar. Takes effect for new windows.</description>
     </key>
+    <key name="editor-show-minimap" type="b">
+      <default>false</default>
+      <summary>Show the minimap in the embedded editor</summary>
+      <description>Show a minimap (an overview of the whole file) next to the text in the side editor. Toggled with Ctrl+Shift+M.</description>
+    </key>
     <key name="show-folder-sizes" type="b">
       <default>false</default>
       <summary>Show recursive folder sizes</summary>

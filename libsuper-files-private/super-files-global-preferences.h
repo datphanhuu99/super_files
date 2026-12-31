@@ -80,6 +80,7 @@ typedef enum
 
 /* Sidebar panels  */
 #define SUPER_FILES_PREFERENCES_TREE_SHOW_ONLY_DIRECTORIES         "show-only-directories"
+#define SUPER_FILES_PREFERENCES_EDITOR_SHOW_MINIMAP                "editor-show-minimap"
 #define SUPER_FILES_PREFERENCES_SHOW_FOLDER_SIZES                  "show-folder-sizes"
 #define SUPER_FILES_PREFERENCES_SIDEBAR_CUSTOM_ICONS               "sidebar-custom-icons"
 

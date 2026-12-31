@@ -14,7 +14,7 @@ fail() {
   cleanup; exit 1
 }
 tar -xzf "$TAR" -C "$T/root" || fail "không giải nén $TAR"
-printf 'hello\n' > "$T/data/a.txt"; printf 'bee\n' > "$T/data/b.txt"; chmod 666 "$T/data/a.txt" "$T/data/b.txt"
+printf 'hello\n' > "$T/data/a.txt"; printf 'bee\n' > "$T/data/b.txt"; printf 'foo bar foo baz foo\n' > "$T/data/m.txt"; chmod 666 "$T/data/a.txt" "$T/data/b.txt" "$T/data/m.txt"
 Xvfb :$D -screen 0 1280x800x24 >/dev/null 2>&1 & XPID=$!; sleep 2
 export DISPLAY=:$D
 docker rm -f sf-e2e >/dev/null 2>&1
@@ -104,6 +104,22 @@ xdotool key ctrl+w; sleep 1                                                    #
 xdotool mousemove 230 110 click 1; sleep 1; xdotool key F4; sleep 2           # khung hiện lại
 xdotool mousemove 900 400 click 1; xdotool type "Z"; sleep 0.5; save
 has Z || fail "sau khi đóng hết tab, F4 không mở lại được khung"
+
+# --- đa con trỏ (TL-24): Ctrl+D hai lần chọn 3 "foo", gõ thay cả ba, Ctrl+Z hoàn tác một bước ---
+hasm() { grep -q -- "$1" "$T/data/m.txt"; }
+xdotool mousemove 230 110 click 1; sleep 0.5; xdotool key Right; sleep 0.3; xdotool key Right; sleep 0.3; xdotool key F4; sleep 2   # m.txt: tab mới
+xdotool mousemove 900 400 click 1; sleep 0.3; xdotool key ctrl+Home; sleep 0.3
+xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+d; sleep 0.3   # từ dưới con trỏ, rồi 2 lần xuất hiện kế
+xdotool type "Q"; sleep 0.5; save
+hasm 'Q bar Q baz Q' || fail "Ctrl+D x3 rồi gõ Q không thay cả 3 chỗ (Ctrl+D bị cửa sổ cướp?)"
+xdotool key ctrl+z; sleep 0.5; save
+hasm 'foo bar foo baz foo' || fail "Ctrl+Z không hoàn tác cả 3 chỗ trong một bước"
+xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+d; sleep 0.3; xdotool key Escape; sleep 0.3   # Esc về một con trỏ
+xdotool type "Z"; sleep 0.3; save
+[ "$(grep -o Z "$T/data/m.txt" | wc -l)" = 1 ] || fail "Esc không về một con trỏ (Z gõ ra nhiều chỗ)"
+alive || fail "app thoát sau đa con trỏ (Ctrl+D lên Add Bookmark?)"
+xdotool key ctrl+shift+m; sleep 1                                               # minimap bật/tắt không làm hỏng gì
+xdotool key ctrl+shift+m; sleep 0.5
 
 cleanup
 echo "OK e2e-editor"

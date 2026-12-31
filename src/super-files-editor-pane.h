@@ -8,6 +8,7 @@
 #define SUPER_FILES_EDITOR_PANE_H
 
 #include <gtk/gtk.h>
+#include "super-files-editor-multicursor.h"
 
 #define SUPER_FILES_EDITOR_MAX_SIZE (10 * 1024 * 1024)
 
@@ -52,6 +53,12 @@ GFile     *super_files_editor_pane_get_location   (SuperFilesEditorPane *pane);
 GtkTextBuffer *super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane);
 void       super_files_editor_pane_focus_editor   (SuperFilesEditorPane *pane);
 GtkWidget *super_files_editor_pane_get_search   (SuperFilesEditorPane *pane);   /* SuperFilesEditorSearch */
+
+/* Minimap next to every view (Ctrl+Shift+M); "minimap-changed" tells the window to save it */
+void       super_files_editor_pane_set_minimap    (SuperFilesEditorPane *pane, gboolean show);
+gboolean   super_files_editor_pane_get_minimap    (SuperFilesEditorPane *pane);
+/* Multi-cursor of the current tab (NULL when there is none) */
+SuperFilesEditorMulticursor *super_files_editor_pane_get_multicursor (SuperFilesEditorPane *pane);
 
 /* Tabs */
 int        super_files_editor_pane_get_n_tabs     (SuperFilesEditorPane *pane);
