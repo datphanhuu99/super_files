@@ -179,6 +179,16 @@ super_files_main_application_close_all_windows (SuperFilesApplication *self)
 	GList *l;
 	
 	list_copy = g_list_copy (gtk_application_get_windows (GTK_APPLICATION (self)));
+
+	/* An embedded editor with unsaved text may veto closing everything (Ctrl+Q) */
+	for (l = list_copy; l != NULL; l = l->next) {
+		if (SUPER_FILES_IS_WINDOW (l->data) &&
+		    !super_files_window_close_editor (SUPER_FILES_WINDOW (l->data))) {
+			g_list_free (list_copy);
+			return;
+		}
+	}
+
 	for (l = list_copy; l != NULL; l = l->next) {
 		if (SUPER_FILES_IS_WINDOW (l->data)) {
 			SuperFilesWindow *window;

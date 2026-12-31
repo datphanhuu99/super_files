@@ -16,6 +16,7 @@ struct _SuperFilesEditorPane {
     GtkWidget *scrolled;
     GtkSourceBuffer *buffer;
     GtkWidget *info_label;
+    GtkCssProvider *css;
 
     GFile *location;
     char *etag;
@@ -66,16 +67,23 @@ update_title (SuperFilesEditorPane *pane)
 }
 
 static void
-set_info (SuperFilesEditorPane *pane, const char *message)
+set_info (SuperFilesEditorPane *pane, const char *message, gboolean is_error)
 {
+    GtkStyleContext *ctx = gtk_widget_get_style_context (pane->info_label);
+
     gtk_label_set_text (GTK_LABEL (pane->info_label), message != NULL ? message : "");
     gtk_widget_set_visible (pane->info_label, message != NULL);
+    if (is_error) {
+        gtk_style_context_add_class (ctx, "error");
+    } else {
+        gtk_style_context_remove_class (ctx, "error");
+    }
 }
 
 static void
 apply_style_scheme (SuperFilesEditorPane *pane)
 {
-    GtkStyleContext *context = gtk_widget_get_style_context (pane->title_label);
+    GtkStyleContext *context = gtk_widget_get_style_context (pane->source_view);
     GdkRGBA fg;
     GtkSettings *settings = gtk_settings_get_default ();
     g_autofree char *theme_name = NULL;
@@ -85,7 +93,7 @@ apply_style_scheme (SuperFilesEditorPane *pane)
     gboolean dark;
 
     /* light text on the theme means a dark theme */
-    gtk_style_context_get_color (context, gtk_style_context_get_state (context), &fg);
+    gtk_style_context_get_color (context, GTK_STATE_FLAG_NORMAL, &fg);
     dark = (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue) > 0.5;
     g_object_get (settings, "gtk-application-prefer-dark-theme", &prefer_dark,
                   "gtk-theme-name", &theme_name, NULL);
@@ -100,6 +108,24 @@ apply_style_scheme (SuperFilesEditorPane *pane)
     }
     if (scheme != NULL && scheme != gtk_source_buffer_get_style_scheme (pane->buffer)) {
         gtk_source_buffer_set_style_scheme (pane->buffer, scheme);
+    }
+    /* Some GTK themes paint their own text background over the scheme (white
+     * box with light text in dark themes): pin background and text colours
+     * to the scheme with an application-priority provider. */
+    if (scheme != NULL) {
+        GtkSourceStyle *text = gtk_source_style_scheme_get_style (scheme, "text");
+        g_autofree char *bg = NULL;
+        g_autofree char *fgc = NULL;
+        g_autofree char *css = NULL;
+
+        if (text != NULL) {
+            g_object_get (text, "background", &bg, "foreground", &fgc, NULL);
+        }
+        if (bg != NULL && fgc != NULL) {
+            css = g_strdup_printf (".sf-editor, .sf-editor text { background-color: %s; color: %s; }",
+                                   bg, fgc);
+            gtk_css_provider_load_from_data (pane->css, css, -1, NULL);
+        }
     }
 }
 
@@ -150,7 +176,7 @@ reject (SuperFilesEditorPane *pane, const char *message)
     clear_document (pane);
     set_title_text (pane, name, FALSE, FALSE);
     gtk_widget_hide (pane->scrolled);
-    set_info (pane, message);
+    set_info (pane, message, TRUE);
 }
 
 static SuperFilesEditorChoice
@@ -171,7 +197,15 @@ run_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind)
         parent = NULL;
     }
 
-    if (kind == SUPER_FILES_EDITOR_PROMPT_CONFLICT) {
+    if (kind == SUPER_FILES_EDITOR_PROMPT_DELETED) {
+        dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                         _("\"%s\" was deleted outside the editor"), name);
+        gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+                                                  _("Create the file again with your text?"));
+        gtk_dialog_add_buttons (GTK_DIALOG (dialog),
+                                _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                _("Create _Again"), GTK_RESPONSE_ACCEPT, NULL);
+    } else if (kind == SUPER_FILES_EDITOR_PROMPT_CONFLICT) {
         dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
                                          _("\"%s\" was changed or deleted outside the editor"), name);
         gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
@@ -289,7 +323,7 @@ load_contents_cb (GObject *source, GAsyncResult *res, gpointer user_data)
     gtk_text_view_set_editable (GTK_TEXT_VIEW (pane->source_view), !pane->read_only);
     gtk_widget_set_sensitive (pane->source_view, TRUE);
     gtk_widget_show (pane->scrolled);
-    set_info (pane, pane->read_only ? _("This file is read only.") : NULL);
+    set_info (pane, pane->read_only ? _("This file is read only.") : NULL, FALSE);
     update_title (pane);
     gtk_widget_grab_focus (pane->source_view);
 }
@@ -338,7 +372,7 @@ begin_load (SuperFilesEditorPane *pane, GFile *location)
     gtk_source_buffer_end_not_undoable_action (pane->buffer);
     gtk_widget_set_sensitive (pane->source_view, FALSE);
     gtk_widget_show (pane->scrolled);
-    set_info (pane, NULL);
+    set_info (pane, NULL, FALSE);
 
     pane->location = g_object_ref (location);
     pane->cancellable = g_cancellable_new ();
@@ -405,7 +439,7 @@ mark_saved (SuperFilesEditorPane *pane, const char *new_etag, guint snapshot)
 {
     g_free (pane->etag);
     pane->etag = g_strdup (new_etag);
-    set_info (pane, NULL);
+    set_info (pane, NULL, FALSE);
     /* text typed while the write was in flight is not on disk yet */
     if (snapshot == pane->change_count) {
         gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (pane->buffer), FALSE);
@@ -463,7 +497,7 @@ save_done_cb (GObject *source, GAsyncResult *res, gpointer user_data)
         }
     } else {
         g_autofree char *msg = save_error_message (pane, error);
-        set_info (pane, msg);
+        set_info (pane, msg, TRUE);
     }
     save_data_free (data);
 }
@@ -476,6 +510,12 @@ start_save (SuperFilesEditorPane *pane, gboolean use_etag)
 
     if (pane->location == NULL || pane->loading || pane->saving || pane->read_only) {
         return;
+    }
+    if (use_etag && pane->etag != NULL && !g_file_query_exists (pane->location, NULL)) {
+        if (run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
+            return;
+        }
+        use_etag = FALSE;
     }
     data = g_new0 (SaveData, 1);
     data->pane = pane;
@@ -507,6 +547,12 @@ save_sync (SuperFilesEditorPane *pane)
     gboolean use_etag = TRUE;
 
     text = get_text (pane, &length);
+    if (pane->etag != NULL && !g_file_query_exists (pane->location, NULL)) {
+        if (run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
+            return FALSE;
+        }
+        use_etag = FALSE;
+    }
     for (;;) {
         g_clear_error (&error);
         if (g_file_replace_contents (pane->location, text, length, use_etag ? pane->etag : NULL, FALSE,
@@ -530,7 +576,7 @@ save_sync (SuperFilesEditorPane *pane)
     }
     {
         g_autofree char *msg = save_error_message (pane, error);
-        set_info (pane, msg);
+        set_info (pane, msg, TRUE);
     }
     return FALSE;
 }
@@ -606,6 +652,7 @@ super_files_editor_pane_dispose (GObject *object)
     SuperFilesEditorPane *pane = SUPER_FILES_EDITOR_PANE (object);
 
     clear_document (pane);
+    g_clear_object (&pane->css);
     g_clear_object (&pane->buffer);
     G_OBJECT_CLASS (super_files_editor_pane_parent_class)->dispose (object);
 }
@@ -660,6 +707,10 @@ super_files_editor_pane_init (SuperFilesEditorPane *pane)
     gtk_source_view_set_tab_width (GTK_SOURCE_VIEW (pane->source_view), 4);
     gtk_text_view_set_monospace (GTK_TEXT_VIEW (pane->source_view), TRUE);
     gtk_widget_set_sensitive (pane->source_view, FALSE);
+    pane->css = gtk_css_provider_new ();
+    gtk_style_context_add_class (gtk_widget_get_style_context (pane->source_view), "sf-editor");
+    gtk_style_context_add_provider (gtk_widget_get_style_context (pane->source_view),
+                                    GTK_STYLE_PROVIDER (pane->css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
     g_signal_connect (pane->source_view, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
     g_signal_connect (pane->buffer, "modified-changed", G_CALLBACK (modified_changed_cb), pane);
     g_signal_connect (pane->buffer, "changed", G_CALLBACK (buffer_changed_cb), pane);

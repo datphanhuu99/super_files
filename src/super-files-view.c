@@ -8600,7 +8600,7 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Open each selected item in a new tab"),
 				 G_CALLBACK (action_open_new_tab_callback) },
   /* name, stock id */         { "EditInPane", NULL,
-  /* label, accelerator */       N_("Edit in Pane"), NULL,
+  /* label, accelerator */       N_("Edit in Pane (F4)"), NULL,
   /* tooltip */                  N_("Edit the selected file in the side editor (F4)"),
 				 G_CALLBACK (action_edit_in_pane_callback) },
   /* name, stock id */         { SUPER_FILES_ACTION_OPEN_IN_TERMINAL, "xsi-utilities-terminal-symbolic",

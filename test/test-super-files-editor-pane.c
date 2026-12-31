@@ -194,6 +194,37 @@ test_save_conflict (void)
     g_unlink (path);
 }
 
+/* File deleted on disk: saving must ask before creating it again. */
+static void
+test_save_deleted (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("orig\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    super_files_editor_pane_set_prompt_func (p, fake_prompt, NULL);
+    g_unlink (path);
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_buffer (p), "mine\n", -1);
+
+    prompts = 0;
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    super_files_editor_pane_save (p);
+    wait_idle (p);
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_DELETED);
+    g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+    g_assert_true (super_files_editor_pane_get_modified (p));
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_SAVE;
+    super_files_editor_pane_save (p);
+    wait_idle (p);
+    g_assert_true (g_file_test (path, G_FILE_TEST_EXISTS));
+    g_assert_false (super_files_editor_pane_get_modified (p));
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
 static void
 test_refuse_latin1 (void)
 {
@@ -254,5 +285,6 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/modified-during-save", test_modified_during_save);
     g_test_add_func ("/editor-pane/close-asks", test_close_asks);
     g_test_add_func ("/editor-pane/save-conflict", test_save_conflict);
+    g_test_add_func ("/editor-pane/save-deleted", test_save_deleted);
     return g_test_run ();
 }

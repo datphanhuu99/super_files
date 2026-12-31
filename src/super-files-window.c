@@ -981,6 +981,7 @@ super_files_window_destroy (GtkWidget *object)
     window->details->show_preview_pane = FALSE;
     g_clear_handle_id (&window->details->preview_pane_width_save_id, g_source_remove);
     g_clear_handle_id (&window->details->editor_place_id, g_source_remove);
+    g_clear_handle_id (&window->details->editor_status_id, g_source_remove);
 
 	GTK_WIDGET_CLASS (super_files_window_parent_class)->destroy (object);
 
@@ -2349,6 +2350,32 @@ editor_saved_cb (SuperFilesEditorPane *editor, gpointer user_data)
         super_files_file_invalidate_all_attributes (file);
         super_files_file_unref (file);
     }
+}
+
+static gboolean
+editor_status_clear_cb (gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+
+    window->details->editor_status_id = 0;
+    if (window->details->statusbar != NULL) {
+        gtk_statusbar_remove_all (GTK_STATUSBAR (window->details->statusbar),
+                                  window->details->help_message_cid);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+/* Short hint in the status bar, gone after a few seconds */
+void
+super_files_window_flash_status (SuperFilesWindow *window, const char *message)
+{
+    if (window->details->statusbar == NULL) {
+        return;
+    }
+    gtk_statusbar_remove_all (GTK_STATUSBAR (window->details->statusbar), window->details->help_message_cid);
+    gtk_statusbar_push (GTK_STATUSBAR (window->details->statusbar), window->details->help_message_cid, message);
+    g_clear_handle_id (&window->details->editor_status_id, g_source_remove);
+    window->details->editor_status_id = g_timeout_add_seconds (4, editor_status_clear_cb, window);
 }
 
 void

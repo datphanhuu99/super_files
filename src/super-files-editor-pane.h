@@ -18,7 +18,8 @@ G_DECLARE_FINAL_TYPE (SuperFilesEditorPane, super_files_editor_pane, SUPER_FILES
 typedef enum {
     SUPER_FILES_EDITOR_PROMPT_CLOSE,       /* closing the pane / window */
     SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER,  /* switching to another file */
-    SUPER_FILES_EDITOR_PROMPT_CONFLICT     /* file changed or deleted on disk */
+    SUPER_FILES_EDITOR_PROMPT_CONFLICT,    /* file changed on disk */
+    SUPER_FILES_EDITOR_PROMPT_DELETED      /* file deleted on disk: SAVE = recreate */
 } SuperFilesEditorPrompt;
 
 typedef enum {

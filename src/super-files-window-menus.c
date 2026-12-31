@@ -681,10 +681,17 @@ action_edit_in_pane_callback (GtkAction *action,
         /* folders are ignored; only a plain file opens in the editor */
         if (!super_files_file_is_directory (selection->data)) {
             super_files_window_edit_file (window, location);
+        } else {
+            super_files_window_flash_status (window, _("Select a file to edit it in the side editor."));
         }
         g_object_unref (location);
     } else if (selection == NULL) {
+        if (!super_files_window_editor_showing (window)) {
+            super_files_window_flash_status (window, _("Select a file to edit it in the side editor."));
+        }
         super_files_window_close_editor (window);
+    } else {
+        super_files_window_flash_status (window, _("Select a single file to edit it in the side editor."));
     }
     super_files_file_list_free (selection);
 }

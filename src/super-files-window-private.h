@@ -109,6 +109,7 @@ struct SuperFilesWindowDetails
         gboolean editor_adjusting;
         gboolean editor_dragging;
         guint editor_place_id;
+        guint editor_status_id;
         int editor_last_width;
 
         /* preview pane */
