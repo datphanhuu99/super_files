@@ -1,4 +1,8 @@
-/* super-files-editor-pane.c - embedded text editor pane (GtkSourceView) */
+/* super-files-editor-pane.c - embedded multi-tab text editor pane (GtkSourceView)
+ *
+ * One Doc per tab: its own buffer, view, location, etag, change counter and
+ * search context (the search options are shared through the search bar).
+ */
 
 #include <config.h>
 #include "super-files-editor-pane.h"
@@ -9,27 +13,41 @@
 
 #define BINARY_SNIFF_BYTES 8192
 
+typedef struct _Doc Doc;
+
 struct _SuperFilesEditorPane {
     GtkBox parent;
 
-    GtkWidget *title_label;
-    GtkWidget *source_view;
-    GtkWidget *scrolled;
-    GtkSourceBuffer *buffer;
-    GtkWidget *info_label;
+    GtkWidget *notebook;
     GtkWidget *search;
     GtkCssProvider *css;
+    GList *docs;             /* Doc*, in tab order of creation (not of display) */
+
+    SuperFilesEditorPromptFunc prompt_func;
+    gpointer prompt_data;
+};
+
+struct _Doc {
+    int refs;
+    gboolean closed;
+    SuperFilesEditorPane *pane;
+
+    GtkWidget *page;         /* notebook page: info label + scrolled view */
+    GtkWidget *source_view;
+    GtkWidget *scrolled;
+    GtkWidget *info_label;
+    GtkWidget *tab_label;    /* text of the tab */
+    GtkWidget *tab_box;
+    GtkSourceBuffer *buffer;
 
     GFile *location;
+    char *name;              /* kept after a refusal, when location is cleared */
     char *etag;
     GCancellable *cancellable;
     gboolean loading;
     gboolean saving;
     gboolean read_only;
-    guint change_count;   /* bumped on every buffer change, to spot edits made while saving */
-
-    SuperFilesEditorPromptFunc prompt_func;
-    gpointer prompt_data;
+    guint change_count;      /* bumped on every buffer change, to spot edits made while saving */
 };
 
 enum { CLOSE_REQUEST, SAVED, N_SIGNALS };
@@ -37,44 +55,66 @@ static guint signals[N_SIGNALS];
 
 G_DEFINE_TYPE (SuperFilesEditorPane, super_files_editor_pane, GTK_TYPE_BOX)
 
-static void start_save (SuperFilesEditorPane *pane, gboolean use_etag);
+static void start_save (Doc *doc, gboolean use_etag);
+static void begin_load (Doc *doc, GFile *location);
+static void update_tab_labels (SuperFilesEditorPane *pane);
+
+/* ---- Doc helpers ---- */
+
+static Doc *doc_ref (Doc *doc) { doc->refs++; return doc; }
 
 static void
-set_title_text (SuperFilesEditorPane *pane, const char *name, gboolean modified, gboolean read_only)
+doc_unref (Doc *doc)
 {
-    g_autofree char *text = NULL;
-
-    if (name == NULL) {
-        gtk_label_set_text (GTK_LABEL (pane->title_label), "");
+    if (--doc->refs > 0) {
         return;
     }
-    text = g_strdup_printf ("%s%s%s", modified ? "* " : "", name, read_only ? _(" (read only)") : "");
-    gtk_label_set_text (GTK_LABEL (pane->title_label), text);
+    g_clear_object (&doc->location);
+    g_clear_object (&doc->cancellable);
+    g_free (doc->etag);
+    g_free (doc->name);
+    g_free (doc);
+}
+
+static Doc *
+current_doc (SuperFilesEditorPane *pane)
+{
+    int n = gtk_notebook_get_current_page (GTK_NOTEBOOK (pane->notebook));
+    GtkWidget *page = n >= 0 ? gtk_notebook_get_nth_page (GTK_NOTEBOOK (pane->notebook), n) : NULL;
+
+    return page != NULL ? g_object_get_data (G_OBJECT (page), "sf-doc") : NULL;
+}
+
+static Doc *
+nth_doc (SuperFilesEditorPane *pane, int n)
+{
+    GtkWidget *page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (pane->notebook), n);
+
+    return page != NULL ? g_object_get_data (G_OBJECT (page), "sf-doc") : NULL;
+}
+
+static gboolean
+doc_modified (Doc *doc)
+{
+    return gtk_text_buffer_get_modified (GTK_TEXT_BUFFER (doc->buffer));
+}
+
+static char *
+doc_basename (Doc *doc)
+{
+    if (doc->location != NULL) {
+        return g_file_get_basename (doc->location);
+    }
+    return g_strdup (doc->name != NULL ? doc->name : "");
 }
 
 static void
-update_title (SuperFilesEditorPane *pane)
+set_info (Doc *doc, const char *message, gboolean is_error)
 {
-    g_autofree char *name = NULL;
-    g_autofree char *parse_name = NULL;
+    GtkStyleContext *ctx = gtk_widget_get_style_context (doc->info_label);
 
-    if (pane->location == NULL) {
-        set_title_text (pane, NULL, FALSE, FALSE);
-        return;
-    }
-    name = g_file_get_basename (pane->location);
-    set_title_text (pane, name, super_files_editor_pane_get_modified (pane), pane->read_only);
-    parse_name = g_file_get_parse_name (pane->location);
-    gtk_widget_set_tooltip_text (pane->title_label, parse_name);
-}
-
-static void
-set_info (SuperFilesEditorPane *pane, const char *message, gboolean is_error)
-{
-    GtkStyleContext *ctx = gtk_widget_get_style_context (pane->info_label);
-
-    gtk_label_set_text (GTK_LABEL (pane->info_label), message != NULL ? message : "");
-    gtk_widget_set_visible (pane->info_label, message != NULL);
+    gtk_label_set_text (GTK_LABEL (doc->info_label), message != NULL ? message : "");
+    gtk_widget_set_visible (doc->info_label, message != NULL);
     if (is_error) {
         gtk_style_context_add_class (ctx, "error");
     } else {
@@ -82,10 +122,49 @@ set_info (SuperFilesEditorPane *pane, const char *message, gboolean is_error)
     }
 }
 
+/* Tab text: "* name", with the parent folder added when two tabs share a name */
+static void
+update_tab_labels (SuperFilesEditorPane *pane)
+{
+    for (GList *l = pane->docs; l != NULL; l = l->next) {
+        Doc *doc = l->data;
+        g_autofree char *name = doc_basename (doc);
+        g_autofree char *text = NULL;
+        gboolean dup = FALSE;
+
+        for (GList *m = pane->docs; m != NULL && !dup; m = m->next) {
+            Doc *other = m->data;
+            g_autofree char *oname = NULL;
+
+            if (other == doc) {
+                continue;
+            }
+            oname = doc_basename (other);
+            dup = g_strcmp0 (name, oname) == 0;
+        }
+        if (dup && doc->location != NULL) {
+            g_autoptr(GFile) parent = g_file_get_parent (doc->location);
+            g_autofree char *pname = parent != NULL ? g_file_get_basename (parent) : NULL;
+
+            text = g_strdup_printf ("%s%s (%s)", doc_modified (doc) ? "* " : "", name, pname != NULL ? pname : "/");
+        } else {
+            text = g_strdup_printf ("%s%s%s", doc_modified (doc) ? "* " : "", name,
+                                    doc->read_only ? _(" (read only)") : "");
+        }
+        gtk_label_set_text (GTK_LABEL (doc->tab_label), text);
+        if (doc->location != NULL) {
+            g_autofree char *parse_name = g_file_get_parse_name (doc->location);
+
+            gtk_widget_set_tooltip_text (doc->tab_box, parse_name);
+        }
+    }
+}
+
 static void
 apply_style_scheme (SuperFilesEditorPane *pane)
 {
-    GtkStyleContext *context = gtk_widget_get_style_context (pane->source_view);
+    Doc *first = pane->docs != NULL ? pane->docs->data : NULL;
+    GtkStyleContext *context;
     GdkRGBA fg;
     GtkSettings *settings = gtk_settings_get_default ();
     g_autofree char *theme_name = NULL;
@@ -94,6 +173,10 @@ apply_style_scheme (SuperFilesEditorPane *pane)
     GtkSourceStyleScheme *scheme;
     gboolean dark;
 
+    if (first == NULL) {
+        return;
+    }
+    context = gtk_widget_get_style_context (first->source_view);
     /* light text on the theme means a dark theme */
     gtk_style_context_get_color (context, GTK_STATE_FLAG_NORMAL, &fg);
     dark = (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue) > 0.5;
@@ -108,13 +191,20 @@ apply_style_scheme (SuperFilesEditorPane *pane)
     if (scheme == NULL && dark) {
         scheme = gtk_source_style_scheme_manager_get_scheme (manager, "oblivion");
     }
-    if (scheme != NULL && scheme != gtk_source_buffer_get_style_scheme (pane->buffer)) {
-        gtk_source_buffer_set_style_scheme (pane->buffer, scheme);
+    if (scheme == NULL) {
+        return;
+    }
+    for (GList *l = pane->docs; l != NULL; l = l->next) {
+        Doc *doc = l->data;
+
+        if (scheme != gtk_source_buffer_get_style_scheme (doc->buffer)) {
+            gtk_source_buffer_set_style_scheme (doc->buffer, scheme);
+        }
     }
     /* Some GTK themes paint their own text background over the scheme (white
      * box with light text in dark themes): pin background and text colours
      * to the scheme with an application-priority provider. */
-    if (scheme != NULL) {
+    {
         GtkSourceStyle *text = gtk_source_style_scheme_get_style (scheme, "text");
         g_autofree char *bg = NULL;
         g_autofree char *fgc = NULL;
@@ -146,51 +236,56 @@ theme_changed_cb (GObject *settings, GParamSpec *pspec, gpointer user_data)
 static void
 modified_changed_cb (GtkTextBuffer *buffer, gpointer user_data)
 {
-    update_title (SUPER_FILES_EDITOR_PANE (user_data));
+    Doc *doc = user_data;
+
+    update_tab_labels (doc->pane);
 }
 
 static void
 buffer_changed_cb (GtkTextBuffer *buffer, gpointer user_data)
 {
-    SUPER_FILES_EDITOR_PANE (user_data)->change_count++;
+    ((Doc *) user_data)->change_count++;
 }
 
 static void
-clear_document (SuperFilesEditorPane *pane)
+doc_cancel (Doc *doc)
 {
-    if (pane->cancellable != NULL) {
-        g_cancellable_cancel (pane->cancellable);
-        g_clear_object (&pane->cancellable);
+    if (doc->cancellable != NULL) {
+        g_cancellable_cancel (doc->cancellable);
+        g_clear_object (&doc->cancellable);
     }
-    g_clear_object (&pane->location);
-    g_clear_pointer (&pane->etag, g_free);
-    pane->loading = FALSE;
-    pane->saving = FALSE;
-    pane->read_only = FALSE;
 }
 
-/* Refuse a file: keep its name in the header, hide the edit area. */
 static void
-reject (SuperFilesEditorPane *pane, const char *message)
+clear_document (Doc *doc)
 {
-    g_autofree char *name = pane->location != NULL ? g_file_get_basename (pane->location) : NULL;
+    doc_cancel (doc);
+    g_clear_object (&doc->location);
+    g_clear_pointer (&doc->etag, g_free);
+    doc->loading = FALSE;
+    doc->saving = FALSE;
+    doc->read_only = FALSE;
+}
 
-    clear_document (pane);
-    set_title_text (pane, name, FALSE, FALSE);
-    gtk_widget_hide (pane->scrolled);
-    gtk_widget_hide (pane->search);
-    set_info (pane, message, TRUE);
+/* Refuse a file: keep its name on the tab, hide the edit area. */
+static void
+reject (Doc *doc, const char *message)
+{
+    g_free (doc->name);
+    doc->name = doc_basename (doc);
+    clear_document (doc);
+    gtk_widget_hide (doc->scrolled);
+    set_info (doc, message, TRUE);
+    update_tab_labels (doc->pane);
 }
 
 static SuperFilesEditorChoice
-run_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind)
+run_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind, const char *name)
 {
     GtkWidget *dialog;
     GtkWindow *parent;
-    g_autofree char *name = NULL;
     int response;
 
-    name = pane->location != NULL ? g_file_get_basename (pane->location) : g_strdup ("");
     if (pane->prompt_func != NULL) {
         return pane->prompt_func (pane, kind, name, pane->prompt_data);
     }
@@ -217,10 +312,17 @@ run_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind)
                                 _("_Reload from Disk"), GTK_RESPONSE_REJECT,
                                 _("_Cancel"), GTK_RESPONSE_CANCEL,
                                 _("_Overwrite"), GTK_RESPONSE_ACCEPT, NULL);
+    } else if (kind == SUPER_FILES_EDITOR_PROMPT_CLOSE_ALL) {
+        dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+                                         _("Save changes to these files before closing?"));
+        gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
+                                                  _("%s\n\nYour changes will be lost if you don't save them."), name);
+        gtk_dialog_add_buttons (GTK_DIALOG (dialog),
+                                _("Close _without Saving"), GTK_RESPONSE_REJECT,
+                                _("_Cancel"), GTK_RESPONSE_CANCEL,
+                                _("_Save All"), GTK_RESPONSE_ACCEPT, NULL);
     } else {
         dialog = gtk_message_dialog_new (parent, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-                                         kind == SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER ?
-                                         _("Save changes to \"%s\" before opening another file?") :
                                          _("Save changes to \"%s\" before closing?"), name);
         gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (dialog),
                                                   _("Your changes will be lost if you don't save them."));
@@ -240,6 +342,14 @@ run_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind)
         return SUPER_FILES_EDITOR_CHOICE_DISCARD;
     }
     return SUPER_FILES_EDITOR_CHOICE_CANCEL;
+}
+
+static SuperFilesEditorChoice
+run_doc_prompt (Doc *doc, SuperFilesEditorPrompt kind)
+{
+    g_autofree char *name = doc_basename (doc);
+
+    return run_prompt (doc->pane, kind, name);
 }
 
 void
@@ -276,7 +386,7 @@ classify_text (const char *data, gsize length)
 static void
 load_contents_cb (GObject *source, GAsyncResult *res, gpointer user_data)
 {
-    SuperFilesEditorPane *pane = user_data;
+    Doc *doc = user_data;
     g_autoptr(GError) error = NULL;
     g_autofree char *contents = NULL;
     g_autofree char *etag = NULL;
@@ -287,143 +397,121 @@ load_contents_cb (GObject *source, GAsyncResult *res, gpointer user_data)
     TextKind kind;
 
     g_file_load_contents_finish (G_FILE (source), res, &contents, &length, &etag, &error);
-    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || doc->closed ||
+        doc->location != G_FILE (source) || !doc->loading) {
+        doc_unref (doc);
         return;
     }
-    /* a stale answer for a file we are no longer showing */
-    if (pane->location != G_FILE (source) || !pane->loading) {
-        return;
-    }
-    pane->loading = FALSE;
+    doc->loading = FALSE;
 
     if (error != NULL) {
-        reject (pane, error->message);
-        return;
+        reject (doc, error->message);
+    } else if ((kind = classify_text (contents, length)) == TEXT_BINARY) {
+        reject (doc, _("This looks like a binary file and cannot be edited."));
+    } else if (kind == TEXT_NOT_UTF8) {
+        reject (doc, _("This file is not UTF-8 text (for example Latin-1) and cannot be edited here."));
+    } else {
+        gtk_source_buffer_begin_not_undoable_action (doc->buffer);
+        gtk_text_buffer_set_text (GTK_TEXT_BUFFER (doc->buffer), contents, (gint) length);
+        gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (doc->buffer), FALSE);
+        gtk_source_buffer_end_not_undoable_action (doc->buffer);
+
+        g_free (doc->etag);
+        doc->etag = g_steal_pointer (&etag);
+
+        name = g_file_get_basename (doc->location);
+        lm = gtk_source_language_manager_get_default ();
+        lang = gtk_source_language_manager_guess_language (lm, name, NULL);
+        gtk_source_buffer_set_language (doc->buffer, lang);
+
+        gtk_text_view_set_editable (GTK_TEXT_VIEW (doc->source_view), !doc->read_only);
+        gtk_widget_set_sensitive (doc->source_view, TRUE);
+        gtk_widget_show (doc->scrolled);
+        set_info (doc, doc->read_only ? _("This file is read only.") : NULL, FALSE);
+        update_tab_labels (doc->pane);
+        if (current_doc (doc->pane) == doc) {
+            super_files_editor_search_set_read_only (SUPER_FILES_EDITOR_SEARCH (doc->pane->search), doc->read_only);
+            gtk_widget_grab_focus (doc->source_view);
+        }
     }
-    kind = classify_text (contents, length);
-    if (kind == TEXT_BINARY) {
-        reject (pane, _("This looks like a binary file and cannot be edited."));
-        return;
-    }
-    if (kind == TEXT_NOT_UTF8) {
-        reject (pane, _("This file is not UTF-8 text (for example Latin-1) and cannot be edited here."));
-        return;
-    }
-
-    gtk_source_buffer_begin_not_undoable_action (pane->buffer);
-    gtk_text_buffer_set_text (GTK_TEXT_BUFFER (pane->buffer), contents, (gint) length);
-    gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (pane->buffer), FALSE);
-    gtk_source_buffer_end_not_undoable_action (pane->buffer);
-
-    g_free (pane->etag);
-    pane->etag = g_steal_pointer (&etag);
-
-    name = g_file_get_basename (pane->location);
-    lm = gtk_source_language_manager_get_default ();
-    lang = gtk_source_language_manager_guess_language (lm, name, NULL);
-    gtk_source_buffer_set_language (pane->buffer, lang);
-
-    gtk_text_view_set_editable (GTK_TEXT_VIEW (pane->source_view), !pane->read_only);
-    super_files_editor_search_set_read_only (SUPER_FILES_EDITOR_SEARCH (pane->search), pane->read_only);
-    gtk_widget_set_sensitive (pane->source_view, TRUE);
-    gtk_widget_show (pane->scrolled);
-    set_info (pane, pane->read_only ? _("This file is read only.") : NULL, FALSE);
-    update_title (pane);
-    gtk_widget_grab_focus (pane->source_view);
+    doc_unref (doc);
 }
 
 static void
 query_info_cb (GObject *source, GAsyncResult *res, gpointer user_data)
 {
-    SuperFilesEditorPane *pane = user_data;
+    Doc *doc = user_data;
     g_autoptr(GError) error = NULL;
     g_autoptr(GFileInfo) info = g_file_query_info_finish (G_FILE (source), res, &error);
 
-    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-        return;
-    }
-    if (pane->location != G_FILE (source) || !pane->loading) {
+    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || doc->closed ||
+        doc->location != G_FILE (source) || !doc->loading) {
+        doc_unref (doc);
         return;
     }
     if (error != NULL) {
-        pane->loading = FALSE;
-        reject (pane, error->message);
-        return;
+        doc->loading = FALSE;
+        reject (doc, error->message);
+    } else if (g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR) {
+        doc->loading = FALSE;
+        reject (doc, _("Only regular files can be edited."));
+    } else if (g_file_info_get_size (info) > SUPER_FILES_EDITOR_MAX_SIZE) {
+        doc->loading = FALSE;
+        reject (doc, _("The file is larger than 10 MB and cannot be edited here."));
+    } else {
+        doc->read_only = g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE) &&
+                         !g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE);
+        g_file_load_contents_async (G_FILE (source), doc->cancellable, load_contents_cb, doc_ref (doc));
     }
-    if (g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR) {
-        pane->loading = FALSE;
-        reject (pane, _("Only regular files can be edited."));
-        return;
-    }
-    if (g_file_info_get_size (info) > SUPER_FILES_EDITOR_MAX_SIZE) {
-        pane->loading = FALSE;
-        reject (pane, _("The file is larger than 10 MB and cannot be edited here."));
-        return;
-    }
-    pane->read_only = g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE) &&
-                      !g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE);
-    g_file_load_contents_async (G_FILE (source), pane->cancellable, load_contents_cb, pane);
+    doc_unref (doc);
 }
 
 static void
-begin_load (SuperFilesEditorPane *pane, GFile *location)
+begin_load (Doc *doc, GFile *location)
 {
-    clear_document (pane);
+    g_autoptr(GFile) loc = g_object_ref (location);
 
-    gtk_source_buffer_begin_not_undoable_action (pane->buffer);
-    gtk_text_buffer_set_text (GTK_TEXT_BUFFER (pane->buffer), "", 0);
-    gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (pane->buffer), FALSE);
-    gtk_source_buffer_end_not_undoable_action (pane->buffer);
-    gtk_widget_set_sensitive (pane->source_view, FALSE);
-    gtk_widget_show (pane->scrolled);
-    set_info (pane, NULL, FALSE);
+    clear_document (doc);
 
-    pane->location = g_object_ref (location);
-    pane->cancellable = g_cancellable_new ();
-    pane->loading = TRUE;
-    update_title (pane);
+    gtk_source_buffer_begin_not_undoable_action (doc->buffer);
+    gtk_text_buffer_set_text (GTK_TEXT_BUFFER (doc->buffer), "", 0);
+    gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (doc->buffer), FALSE);
+    gtk_source_buffer_end_not_undoable_action (doc->buffer);
+    gtk_widget_set_sensitive (doc->source_view, FALSE);
+    gtk_widget_show (doc->scrolled);
+    set_info (doc, NULL, FALSE);
 
-    g_file_query_info_async (pane->location,
+    doc->location = g_steal_pointer (&loc);
+    doc->cancellable = g_cancellable_new ();
+    doc->loading = TRUE;
+    update_tab_labels (doc->pane);
+
+    g_file_query_info_async (doc->location,
                              G_FILE_ATTRIBUTE_STANDARD_TYPE ","
                              G_FILE_ATTRIBUTE_STANDARD_SIZE ","
                              G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE,
                              G_FILE_QUERY_INFO_NONE, G_PRIORITY_DEFAULT,
-                             pane->cancellable, query_info_cb, pane);
-}
-
-void
-super_files_editor_pane_open (SuperFilesEditorPane *pane, GFile *location)
-{
-    g_autoptr(GFile) target = NULL;
-
-    g_return_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane));
-    g_return_if_fail (G_IS_FILE (location));
-
-    target = g_object_ref (location);
-    if (!super_files_editor_pane_confirm_close (pane, TRUE)) {
-        return;
-    }
-    begin_load (pane, target);
+                             doc->cancellable, query_info_cb, doc_ref (doc));
 }
 
 /* ---- saving ---- */
 
 static char *
-get_text (SuperFilesEditorPane *pane, gsize *length)
+get_text (Doc *doc, gsize *length)
 {
     GtkTextIter start, end;
     char *text;
 
-    gtk_text_buffer_get_bounds (GTK_TEXT_BUFFER (pane->buffer), &start, &end);
-    text = gtk_text_buffer_get_text (GTK_TEXT_BUFFER (pane->buffer), &start, &end, TRUE);
+    gtk_text_buffer_get_bounds (GTK_TEXT_BUFFER (doc->buffer), &start, &end);
+    text = gtk_text_buffer_get_text (GTK_TEXT_BUFFER (doc->buffer), &start, &end, TRUE);
     *length = strlen (text);
     return text;
 }
 
 static char *
-save_error_message (SuperFilesEditorPane *pane, GError *error)
+save_error_message (Doc *doc, GError *error)
 {
-    g_autofree char *name = g_file_get_basename (pane->location);
+    g_autofree char *name = doc_basename (doc);
 
     if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED)) {
         return g_strdup_printf (_("Cannot save \"%s\": you do not have permission to write it."), name);
@@ -439,29 +527,29 @@ is_conflict (GError *error)
 }
 
 static void
-mark_saved (SuperFilesEditorPane *pane, const char *new_etag, guint snapshot)
+mark_saved (Doc *doc, const char *new_etag, guint snapshot)
 {
-    g_free (pane->etag);
-    pane->etag = g_strdup (new_etag);
-    set_info (pane, NULL, FALSE);
+    g_free (doc->etag);
+    doc->etag = g_strdup (new_etag);
+    set_info (doc, NULL, FALSE);
     /* text typed while the write was in flight is not on disk yet */
-    if (snapshot == pane->change_count) {
-        gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (pane->buffer), FALSE);
+    if (snapshot == doc->change_count) {
+        gtk_text_buffer_set_modified (GTK_TEXT_BUFFER (doc->buffer), FALSE);
     }
-    update_title (pane);
-    g_signal_emit (pane, signals[SAVED], 0);
+    update_tab_labels (doc->pane);
+    g_signal_emit (doc->pane, signals[SAVED], 0);
 }
 
 static void
-reload_from_disk (SuperFilesEditorPane *pane)
+reload_from_disk (Doc *doc)
 {
-    g_autoptr(GFile) location = g_object_ref (pane->location);
+    g_autoptr(GFile) location = g_object_ref (doc->location);
 
-    begin_load (pane, location);
+    begin_load (doc, location);
 }
 
 typedef struct {
-    SuperFilesEditorPane *pane;
+    Doc *doc;
     GFile *location;
     char *text;
     guint snapshot;
@@ -472,6 +560,7 @@ save_data_free (SaveData *data)
 {
     g_object_unref (data->location);
     g_free (data->text);
+    doc_unref (data->doc);
     g_free (data);
 }
 
@@ -479,93 +568,90 @@ static void
 save_done_cb (GObject *source, GAsyncResult *res, gpointer user_data)
 {
     SaveData *data = user_data;
-    SuperFilesEditorPane *pane = data->pane;
+    Doc *doc = data->doc;
     g_autoptr(GError) error = NULL;
     g_autofree char *new_etag = NULL;
 
     g_file_replace_contents_finish (G_FILE (source), res, &new_etag, &error);
-    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || pane->location != data->location) {
+    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || doc->closed ||
+        doc->location != data->location) {
         save_data_free (data);
         return;
     }
-    pane->saving = FALSE;
+    doc->saving = FALSE;
     if (error == NULL) {
-        mark_saved (pane, new_etag, data->snapshot);
+        mark_saved (doc, new_etag, data->snapshot);
     } else if (is_conflict (error)) {
-        SuperFilesEditorChoice choice = run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_CONFLICT);
+        SuperFilesEditorChoice choice = run_doc_prompt (doc, SUPER_FILES_EDITOR_PROMPT_CONFLICT);
 
         if (choice == SUPER_FILES_EDITOR_CHOICE_SAVE) {
-            start_save (pane, FALSE);
+            start_save (doc, FALSE);
         } else if (choice == SUPER_FILES_EDITOR_CHOICE_DISCARD) {
-            reload_from_disk (pane);
+            reload_from_disk (doc);
         }
     } else {
-        g_autofree char *msg = save_error_message (pane, error);
-        set_info (pane, msg, TRUE);
+        g_autofree char *msg = save_error_message (doc, error);
+        set_info (doc, msg, TRUE);
     }
     save_data_free (data);
 }
 
 static void
-start_save (SuperFilesEditorPane *pane, gboolean use_etag)
+start_save (Doc *doc, gboolean use_etag)
 {
     SaveData *data;
     gsize length;
 
-    if (pane->location == NULL || pane->loading || pane->saving || pane->read_only) {
+    if (doc->location == NULL || doc->loading || doc->saving || doc->read_only) {
         return;
     }
-    if (use_etag && pane->etag != NULL && !g_file_query_exists (pane->location, NULL)) {
-        if (run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
+    if (use_etag && doc->etag != NULL && !g_file_query_exists (doc->location, NULL)) {
+        if (run_doc_prompt (doc, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
             return;
         }
         use_etag = FALSE;
     }
     data = g_new0 (SaveData, 1);
-    data->pane = pane;
-    data->location = g_object_ref (pane->location);
-    data->text = get_text (pane, &length);
-    data->snapshot = pane->change_count;
-    pane->saving = TRUE;
+    data->doc = doc_ref (doc);
+    data->location = g_object_ref (doc->location);
+    data->text = get_text (doc, &length);
+    data->snapshot = doc->change_count;
+    doc->saving = TRUE;
     /* GIO copies the buffer, we keep ownership of data->text */
     g_file_replace_contents_async (data->location, data->text, length,
-                                   use_etag ? pane->etag : NULL, FALSE, G_FILE_CREATE_NONE,
-                                   pane->cancellable, save_done_cb, data);
-}
-
-void
-super_files_editor_pane_save (SuperFilesEditorPane *pane)
-{
-    g_return_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane));
-    start_save (pane, TRUE);
+                                   use_etag ? doc->etag : NULL, FALSE, G_FILE_CREATE_NONE,
+                                   doc->cancellable, save_done_cb, data);
 }
 
 static gboolean
-save_sync (SuperFilesEditorPane *pane)
+save_sync (Doc *doc)
 {
     g_autofree char *text = NULL;
     g_autofree char *new_etag = NULL;
     g_autoptr(GError) error = NULL;
     gsize length;
-    guint snapshot = pane->change_count;
+    guint snapshot = doc->change_count;
     gboolean use_etag = TRUE;
 
-    text = get_text (pane, &length);
-    if (pane->etag != NULL && !g_file_query_exists (pane->location, NULL)) {
-        if (run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
+    if (doc->location == NULL || doc->read_only) {
+        return FALSE;
+    }
+    text = get_text (doc, &length);
+    if (doc->etag != NULL && !g_file_query_exists (doc->location, NULL)) {
+        if (run_doc_prompt (doc, SUPER_FILES_EDITOR_PROMPT_DELETED) != SUPER_FILES_EDITOR_CHOICE_SAVE) {
             return FALSE;
         }
         use_etag = FALSE;
     }
     for (;;) {
         g_clear_error (&error);
-        if (g_file_replace_contents (pane->location, text, length, use_etag ? pane->etag : NULL, FALSE,
+        if (g_file_replace_contents (doc->location, text, length, use_etag ? doc->etag : NULL, FALSE,
                                      G_FILE_CREATE_NONE, &new_etag, NULL, &error)) {
-            mark_saved (pane, new_etag, snapshot);
+            mark_saved (doc, new_etag, snapshot);
             return TRUE;
         }
         if (use_etag && is_conflict (error)) {
-            SuperFilesEditorChoice choice = run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_CONFLICT);
+            SuperFilesEditorChoice choice = run_doc_prompt (doc, SUPER_FILES_EDITOR_PROMPT_CONFLICT);
 
             if (choice == SUPER_FILES_EDITOR_CHOICE_SAVE) {
                 use_etag = FALSE;
@@ -579,23 +665,281 @@ save_sync (SuperFilesEditorPane *pane)
         break;
     }
     {
-        g_autofree char *msg = save_error_message (pane, error);
-        set_info (pane, msg, TRUE);
+        g_autofree char *msg = save_error_message (doc, error);
+        set_info (doc, msg, TRUE);
     }
     return FALSE;
+}
+
+/* ---- tabs ---- */
+
+static void remove_doc (SuperFilesEditorPane *pane, Doc *doc);
+
+/* Ask about one document. TRUE when it may be closed. */
+static gboolean
+confirm_doc (Doc *doc)
+{
+    SuperFilesEditorChoice choice;
+
+    if (!doc_modified (doc) || doc->location == NULL) {
+        return TRUE;
+    }
+    choice = run_doc_prompt (doc, SUPER_FILES_EDITOR_PROMPT_CLOSE);
+    if (choice == SUPER_FILES_EDITOR_CHOICE_SAVE) {
+        return save_sync (doc);
+    }
+    return choice == SUPER_FILES_EDITOR_CHOICE_DISCARD;
+}
+
+static void
+close_doc_tab (SuperFilesEditorPane *pane, Doc *doc)
+{
+    remove_doc (pane, doc);
+    if (pane->docs == NULL) {
+        g_signal_emit (pane, signals[CLOSE_REQUEST], 0);   /* last tab: the window hides the pane */
+    }
+}
+
+gboolean
+super_files_editor_pane_close_tab (SuperFilesEditorPane *pane, int n)
+{
+    Doc *doc = nth_doc (pane, n);
+
+    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), FALSE);
+    if (doc == NULL || !confirm_doc (doc)) {
+        return FALSE;
+    }
+    close_doc_tab (pane, doc);
+    return TRUE;
+}
+
+static void
+tab_close_clicked_cb (GtkButton *button, gpointer user_data)
+{
+    Doc *doc = user_data;
+    int n = gtk_notebook_page_num (GTK_NOTEBOOK (doc->pane->notebook), doc->page);
+
+    super_files_editor_pane_close_tab (doc->pane, n);
+}
+
+static gboolean
+tab_button_press_cb (GtkWidget *widget, GdkEventButton *event, gpointer user_data)
+{
+    Doc *doc = user_data;
+
+    if (event->button == 2 && event->type == GDK_BUTTON_PRESS) {   /* middle click closes */
+        int n = gtk_notebook_page_num (GTK_NOTEBOOK (doc->pane->notebook), doc->page);
+
+        super_files_editor_pane_close_tab (doc->pane, n);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static gboolean view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data);
+
+static void
+view_realize_cb (GtkWidget *widget, gpointer user_data)
+{
+    apply_style_scheme (SUPER_FILES_EDITOR_PANE (user_data));
+}
+
+static Doc *
+doc_new (SuperFilesEditorPane *pane)
+{
+    Doc *doc = g_new0 (Doc, 1);
+    GtkWidget *close_button;
+    GtkStyleContext *ctx;
+
+    doc->refs = 1;
+    doc->pane = pane;
+
+    doc->page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+    g_object_set_data (G_OBJECT (doc->page), "sf-doc", doc);
+
+    doc->info_label = gtk_label_new ("");
+    gtk_label_set_line_wrap (GTK_LABEL (doc->info_label), TRUE);
+    gtk_widget_set_margin_start (doc->info_label, 6);
+    gtk_widget_set_margin_end (doc->info_label, 6);
+    gtk_widget_set_no_show_all (doc->info_label, TRUE);
+    gtk_box_pack_start (GTK_BOX (doc->page), doc->info_label, FALSE, FALSE, 2);
+
+    doc->buffer = gtk_source_buffer_new (NULL);
+    gtk_source_buffer_set_highlight_syntax (doc->buffer, TRUE);
+    doc->source_view = gtk_source_view_new_with_buffer (doc->buffer);
+    gtk_source_view_set_show_line_numbers (GTK_SOURCE_VIEW (doc->source_view), TRUE);
+    gtk_source_view_set_highlight_current_line (GTK_SOURCE_VIEW (doc->source_view), TRUE);
+    gtk_source_view_set_auto_indent (GTK_SOURCE_VIEW (doc->source_view), TRUE);
+    gtk_source_view_set_tab_width (GTK_SOURCE_VIEW (doc->source_view), 4);
+    gtk_text_view_set_monospace (GTK_TEXT_VIEW (doc->source_view), TRUE);
+    gtk_widget_set_sensitive (doc->source_view, FALSE);
+    ctx = gtk_widget_get_style_context (doc->source_view);
+    gtk_style_context_add_class (ctx, "sf-editor");
+    gtk_style_context_add_provider (ctx, GTK_STYLE_PROVIDER (pane->css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    g_signal_connect (doc->source_view, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
+    g_signal_connect (doc->source_view, "realize", G_CALLBACK (view_realize_cb), pane);
+    g_signal_connect (doc->buffer, "modified-changed", G_CALLBACK (modified_changed_cb), doc);
+    g_signal_connect (doc->buffer, "changed", G_CALLBACK (buffer_changed_cb), doc);
+
+    doc->scrolled = gtk_scrolled_window_new (NULL, NULL);
+    gtk_container_add (GTK_CONTAINER (doc->scrolled), doc->source_view);
+    gtk_box_pack_start (GTK_BOX (doc->page), doc->scrolled, TRUE, TRUE, 0);
+    gtk_widget_show_all (doc->scrolled);
+    gtk_widget_show (doc->page);
+
+    /* tab label: text + close button, middle click closes */
+    doc->tab_box = gtk_event_box_new ();
+    {
+        GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+
+        doc->tab_label = gtk_label_new ("");
+        gtk_label_set_ellipsize (GTK_LABEL (doc->tab_label), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_width_chars (GTK_LABEL (doc->tab_label), 12);   /* tabs never shrink below this: the strip scrolls instead */
+        gtk_label_set_max_width_chars (GTK_LABEL (doc->tab_label), 24);
+        gtk_box_pack_start (GTK_BOX (box), doc->tab_label, TRUE, TRUE, 0);
+        close_button = gtk_button_new_from_icon_name ("window-close-symbolic", GTK_ICON_SIZE_MENU);
+        gtk_button_set_relief (GTK_BUTTON (close_button), GTK_RELIEF_NONE);
+        gtk_widget_set_focus_on_click (close_button, FALSE);
+        gtk_widget_set_tooltip_text (close_button, _("Close tab (Ctrl+W)"));
+        g_signal_connect (close_button, "clicked", G_CALLBACK (tab_close_clicked_cb), doc);
+        gtk_box_pack_start (GTK_BOX (box), close_button, FALSE, FALSE, 0);
+        gtk_container_add (GTK_CONTAINER (doc->tab_box), box);
+        gtk_widget_show_all (doc->tab_box);
+    }
+    gtk_widget_add_events (doc->tab_box, GDK_BUTTON_PRESS_MASK);
+    g_signal_connect (doc->tab_box, "button-press-event", G_CALLBACK (tab_button_press_cb), doc);
+    return doc;
+}
+
+static Doc *
+find_doc (SuperFilesEditorPane *pane, GFile *location)
+{
+    for (GList *l = pane->docs; l != NULL; l = l->next) {
+        Doc *doc = l->data;
+
+        if (doc->location != NULL && g_file_equal (doc->location, location)) {
+            return doc;
+        }
+    }
+    return NULL;
+}
+
+static void
+remove_doc (SuperFilesEditorPane *pane, Doc *doc)
+{
+    int n = gtk_notebook_page_num (GTK_NOTEBOOK (pane->notebook), doc->page);
+
+    doc->closed = TRUE;
+    doc_cancel (doc);
+    pane->docs = g_list_remove (pane->docs, doc);
+    if (n >= 0) {
+        gtk_notebook_remove_page (GTK_NOTEBOOK (pane->notebook), n);   /* destroys the page and its widgets */
+    }
+    update_tab_labels (pane);
+    doc_unref (doc);
+    if (pane->docs == NULL) {
+        gtk_widget_hide (pane->search);
+    }
+}
+
+void
+super_files_editor_pane_open (SuperFilesEditorPane *pane, GFile *location)
+{
+    Doc *doc;
+
+    g_return_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane));
+    g_return_if_fail (G_IS_FILE (location));
+
+    /* already open: jump to its tab */
+    doc = find_doc (pane, location);
+    if (doc == NULL) {
+        int n;
+
+        doc = doc_new (pane);
+        pane->docs = g_list_append (pane->docs, doc);
+        n = gtk_notebook_append_page (GTK_NOTEBOOK (pane->notebook), doc->page, doc->tab_box);
+        gtk_notebook_set_tab_reorderable (GTK_NOTEBOOK (pane->notebook), doc->page, TRUE);
+        begin_load (doc, location);
+        gtk_notebook_set_current_page (GTK_NOTEBOOK (pane->notebook), n);
+        apply_style_scheme (pane);
+    } else {
+        gtk_notebook_set_current_page (GTK_NOTEBOOK (pane->notebook),
+                                       gtk_notebook_page_num (GTK_NOTEBOOK (pane->notebook), doc->page));
+    }
+    if (gtk_widget_get_realized (doc->source_view) && gtk_widget_get_sensitive (doc->source_view)) {
+        gtk_widget_grab_focus (doc->source_view);
+    }
+}
+
+static void
+switch_page_cb (GtkNotebook *notebook, GtkWidget *page, guint num, gpointer user_data)
+{
+    SuperFilesEditorPane *pane = user_data;
+    Doc *doc = g_object_get_data (G_OBJECT (page), "sf-doc");
+
+    if (doc == NULL) {
+        return;
+    }
+    super_files_editor_search_set_view (SUPER_FILES_EDITOR_SEARCH (pane->search), GTK_SOURCE_VIEW (doc->source_view));
+    super_files_editor_search_set_read_only (SUPER_FILES_EDITOR_SEARCH (pane->search), doc->read_only);
+}
+
+/* ---- queries on the current document ---- */
+
+void
+super_files_editor_pane_save (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
+
+    g_return_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane));
+    if (doc != NULL) {
+        start_save (doc, TRUE);
+    }
 }
 
 gboolean
 super_files_editor_pane_get_modified (SuperFilesEditorPane *pane)
 {
+    Doc *doc = current_doc (pane);
+
     g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), FALSE);
-    return gtk_text_buffer_get_modified (GTK_TEXT_BUFFER (pane->buffer));
+    return doc != NULL && doc_modified (doc);
+}
+
+gboolean
+super_files_editor_pane_is_busy (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
+
+    return doc != NULL && (doc->loading || doc->saving);
+}
+
+GFile *
+super_files_editor_pane_get_location (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
+
+    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), NULL);
+    return doc != NULL ? doc->location : NULL;
+}
+
+GtkTextBuffer *
+super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
+
+    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), NULL);
+    return doc != NULL ? GTK_TEXT_BUFFER (doc->buffer) : NULL;
 }
 
 void
 super_files_editor_pane_focus_editor (SuperFilesEditorPane *pane)
 {
-    gtk_widget_grab_focus (pane->source_view);
+    Doc *doc = current_doc (pane);
+
+    if (doc != NULL) {
+        gtk_widget_grab_focus (doc->source_view);
+    }
 }
 
 GtkWidget *
@@ -604,41 +948,107 @@ super_files_editor_pane_get_search (SuperFilesEditorPane *pane)
     return pane->search;
 }
 
-gboolean
-super_files_editor_pane_is_busy (SuperFilesEditorPane *pane)
+int
+super_files_editor_pane_get_n_tabs (SuperFilesEditorPane *pane)
 {
-    return pane->loading || pane->saving;
+    return gtk_notebook_get_n_pages (GTK_NOTEBOOK (pane->notebook));
 }
 
-GFile *
-super_files_editor_pane_get_location (SuperFilesEditorPane *pane)
+int
+super_files_editor_pane_get_current_tab (SuperFilesEditorPane *pane)
 {
-    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), NULL);
-    return pane->location;
+    return gtk_notebook_get_current_page (GTK_NOTEBOOK (pane->notebook));
+}
+
+void
+super_files_editor_pane_set_current_tab (SuperFilesEditorPane *pane, int n)
+{
+    gtk_notebook_set_current_page (GTK_NOTEBOOK (pane->notebook), n);
 }
 
 GtkTextBuffer *
-super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane)
+super_files_editor_pane_get_tab_buffer (SuperFilesEditorPane *pane, int n)
 {
-    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), NULL);
-    return GTK_TEXT_BUFFER (pane->buffer);
+    Doc *doc = nth_doc (pane, n);
+
+    return doc != NULL ? GTK_TEXT_BUFFER (doc->buffer) : NULL;
 }
 
-gboolean
-super_files_editor_pane_confirm_close (SuperFilesEditorPane *pane, gboolean opening_other)
+const char *
+super_files_editor_pane_get_tab_title (SuperFilesEditorPane *pane, int n)
 {
-    SuperFilesEditorChoice choice;
+    Doc *doc = nth_doc (pane, n);
+
+    return doc != NULL ? gtk_label_get_text (GTK_LABEL (doc->tab_label)) : NULL;
+}
+
+void
+super_files_editor_pane_next_tab (SuperFilesEditorPane *pane, gboolean forward)
+{
+    GtkNotebook *nb = GTK_NOTEBOOK (pane->notebook);
+    int n = gtk_notebook_get_n_pages (nb);
+    int cur = gtk_notebook_get_current_page (nb);
+
+    if (n > 1) {
+        gtk_notebook_set_current_page (nb, (cur + (forward ? 1 : n - 1)) % n);
+    }
+}
+
+/* ---- closing ---- */
+
+gboolean
+super_files_editor_pane_confirm_close (SuperFilesEditorPane *pane)
+{
+    Doc *doc = current_doc (pane);
 
     g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), TRUE);
-    if (!super_files_editor_pane_get_modified (pane) || pane->location == NULL) {
-        return TRUE;
+    return doc == NULL || confirm_doc (doc);
+}
+
+/* One question for every unsaved tab: Save All / Close without Saving / Cancel */
+gboolean
+super_files_editor_pane_confirm_close_all (SuperFilesEditorPane *pane)
+{
+    GList *dirty = NULL;
+    GString *names = g_string_new (NULL);
+    gboolean ok = TRUE;
+
+    g_return_val_if_fail (SUPER_FILES_IS_EDITOR_PANE (pane), TRUE);
+    for (GList *l = pane->docs; l != NULL; l = l->next) {
+        Doc *doc = l->data;
+
+        if (doc_modified (doc) && doc->location != NULL) {
+            g_autofree char *name = doc_basename (doc);
+
+            dirty = g_list_append (dirty, doc);
+            g_string_append_printf (names, "%s%s", names->len > 0 ? "\n" : "", name);
+        }
     }
-    choice = run_prompt (pane, opening_other ? SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER
-                                             : SUPER_FILES_EDITOR_PROMPT_CLOSE);
-    if (choice == SUPER_FILES_EDITOR_CHOICE_SAVE) {
-        return save_sync (pane);
+    if (dirty != NULL && dirty->next == NULL) {
+        ok = confirm_doc (dirty->data);
+    } else if (dirty != NULL) {
+        SuperFilesEditorChoice choice = run_prompt (pane, SUPER_FILES_EDITOR_PROMPT_CLOSE_ALL, names->str);
+
+        if (choice == SUPER_FILES_EDITOR_CHOICE_SAVE) {
+            for (GList *l = dirty; l != NULL && ok; l = l->next) {
+                ok = save_sync (l->data);
+            }
+        } else {
+            ok = (choice == SUPER_FILES_EDITOR_CHOICE_DISCARD);
+        }
     }
-    return choice == SUPER_FILES_EDITOR_CHOICE_DISCARD;
+    g_list_free (dirty);
+    g_string_free (names, TRUE);
+    return ok;
+}
+
+/* Drop every tab (after the window confirmed) */
+void
+super_files_editor_pane_close_all (SuperFilesEditorPane *pane)
+{
+    while (pane->docs != NULL) {
+        remove_doc (pane, pane->docs->data);
+    }
 }
 
 /* ---- widget ---- */
@@ -647,22 +1057,40 @@ static gboolean
 view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 {
     SuperFilesEditorPane *pane = user_data;
+    Doc *doc = current_doc (pane);
+    guint state = event->state & gtk_accelerator_get_default_mod_mask ();
+    gboolean ctrl = (state & GDK_CONTROL_MASK) != 0;
+    gboolean shift = (state & GDK_SHIFT_MASK) != 0;
 
-    if ((event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_CONTROL_MASK &&
-        (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
+    if (doc == NULL) {
+        return FALSE;
+    }
+    if (state == GDK_CONTROL_MASK && (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
         super_files_editor_pane_save (pane);
         return TRUE;
     }
-    if (event->keyval == GDK_KEY_Escape && gtk_widget_get_visible (pane->search) &&
-        (event->state & gtk_accelerator_get_default_mod_mask ()) == 0) {
+    /* Ctrl+W closes the tab when the focus is in the editor (the window keeps Ctrl+W otherwise) */
+    if (state == GDK_CONTROL_MASK && (event->keyval == GDK_KEY_w || event->keyval == GDK_KEY_W)) {
+        super_files_editor_pane_close_tab (pane, gtk_notebook_page_num (GTK_NOTEBOOK (pane->notebook), doc->page));
+        return TRUE;
+    }
+    if (ctrl && (event->keyval == GDK_KEY_Tab || event->keyval == GDK_KEY_ISO_Left_Tab) &&
+        (state & ~(GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) {
+        super_files_editor_pane_next_tab (pane, !(shift || event->keyval == GDK_KEY_ISO_Left_Tab));
+        return TRUE;
+    }
+    if (state == GDK_CONTROL_MASK && (event->keyval == GDK_KEY_Page_Down || event->keyval == GDK_KEY_Page_Up)) {
+        super_files_editor_pane_next_tab (pane, event->keyval == GDK_KEY_Page_Down);
+        return TRUE;
+    }
+    if (event->keyval == GDK_KEY_Escape && gtk_widget_get_visible (pane->search) && state == 0) {
         super_files_editor_search_close (SUPER_FILES_EDITOR_SEARCH (pane->search));
         return TRUE;
     }
-    if (pane->location != NULL && !pane->loading) {
+    if (doc->location != NULL && !doc->loading) {
         SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (pane->search);
-        gboolean shift = (event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_SHIFT_MASK;
 
-        if ((event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_CONTROL_MASK) {
+        if (state == GDK_CONTROL_MASK) {
             if (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F) {
                 super_files_editor_search_show (search, FALSE);
                 return TRUE;
@@ -672,7 +1100,7 @@ view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
                 return TRUE;
             }
         }
-        if (event->keyval == GDK_KEY_F3 && ((event->state & gtk_accelerator_get_default_mod_mask ()) == 0 || shift)) {
+        if (event->keyval == GDK_KEY_F3 && (state == 0 || state == GDK_SHIFT_MASK)) {
             if (!gtk_widget_get_visible (pane->search)) {
                 super_files_editor_search_show (search, FALSE);
             } else if (shift) {
@@ -697,9 +1125,15 @@ super_files_editor_pane_dispose (GObject *object)
 {
     SuperFilesEditorPane *pane = SUPER_FILES_EDITOR_PANE (object);
 
-    clear_document (pane);
+    while (pane->docs != NULL) {
+        Doc *doc = pane->docs->data;
+
+        doc->closed = TRUE;
+        doc_cancel (doc);
+        pane->docs = g_list_remove (pane->docs, doc);
+        doc_unref (doc);
+    }
     g_clear_object (&pane->css);
-    g_clear_object (&pane->buffer);
     G_OBJECT_CLASS (super_files_editor_pane_parent_class)->dispose (object);
 }
 
@@ -719,68 +1153,37 @@ super_files_editor_pane_class_init (SuperFilesEditorPaneClass *klass)
 static void
 super_files_editor_pane_init (SuperFilesEditorPane *pane)
 {
-    GtkWidget *header, *close_button;
+    GtkWidget *close_button;
 
     gtk_orientable_set_orientation (GTK_ORIENTABLE (pane), GTK_ORIENTATION_VERTICAL);
+    pane->css = gtk_css_provider_new ();
 
-    header = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start (header, 6);
-    pane->title_label = gtk_label_new ("");
-    gtk_label_set_ellipsize (GTK_LABEL (pane->title_label), PANGO_ELLIPSIZE_MIDDLE);
-    gtk_widget_set_halign (pane->title_label, GTK_ALIGN_START);
-    gtk_box_pack_start (GTK_BOX (header), pane->title_label, TRUE, TRUE, 0);
+    pane->notebook = gtk_notebook_new ();
+    gtk_notebook_set_scrollable (GTK_NOTEBOOK (pane->notebook), TRUE);   /* many tabs scroll */
+    gtk_notebook_set_show_border (GTK_NOTEBOOK (pane->notebook), FALSE);
+    gtk_notebook_popup_disable (GTK_NOTEBOOK (pane->notebook));
+    /* close the whole editor */
     close_button = gtk_button_new_from_icon_name ("window-close-symbolic", GTK_ICON_SIZE_MENU);
     gtk_button_set_relief (GTK_BUTTON (close_button), GTK_RELIEF_NONE);
     gtk_widget_set_tooltip_text (close_button, _("Close editor"));
     g_signal_connect (close_button, "clicked", G_CALLBACK (close_clicked_cb), pane);
-    gtk_box_pack_end (GTK_BOX (header), close_button, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (pane), header, FALSE, FALSE, 0);
+    gtk_widget_show (close_button);
+    gtk_notebook_set_action_widget (GTK_NOTEBOOK (pane->notebook), close_button, GTK_PACK_END);
+    g_signal_connect (pane->notebook, "switch-page", G_CALLBACK (switch_page_cb), pane);
 
-    pane->info_label = gtk_label_new ("");
-    gtk_label_set_line_wrap (GTK_LABEL (pane->info_label), TRUE);
-    gtk_widget_set_margin_start (pane->info_label, 6);
-    gtk_widget_set_margin_end (pane->info_label, 6);
-    gtk_widget_set_no_show_all (pane->info_label, TRUE);
-    gtk_style_context_add_class (gtk_widget_get_style_context (pane->info_label), "error");
-    gtk_box_pack_start (GTK_BOX (pane), pane->info_label, FALSE, FALSE, 2);
-
-    pane->buffer = gtk_source_buffer_new (NULL);
-    gtk_source_buffer_set_highlight_syntax (pane->buffer, TRUE);
-    pane->source_view = gtk_source_view_new_with_buffer (pane->buffer);
-    gtk_source_view_set_show_line_numbers (GTK_SOURCE_VIEW (pane->source_view), TRUE);
-    gtk_source_view_set_highlight_current_line (GTK_SOURCE_VIEW (pane->source_view), TRUE);
-    gtk_source_view_set_auto_indent (GTK_SOURCE_VIEW (pane->source_view), TRUE);
-    gtk_source_view_set_tab_width (GTK_SOURCE_VIEW (pane->source_view), 4);
-    gtk_text_view_set_monospace (GTK_TEXT_VIEW (pane->source_view), TRUE);
-    gtk_widget_set_sensitive (pane->source_view, FALSE);
-    pane->css = gtk_css_provider_new ();
-    gtk_style_context_add_class (gtk_widget_get_style_context (pane->source_view), "sf-editor");
-    gtk_style_context_add_provider (gtk_widget_get_style_context (pane->source_view),
-                                    GTK_STYLE_PROVIDER (pane->css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    g_signal_connect (pane->source_view, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
-    g_signal_connect (pane->buffer, "modified-changed", G_CALLBACK (modified_changed_cb), pane);
-    g_signal_connect (pane->buffer, "changed", G_CALLBACK (buffer_changed_cb), pane);
+    pane->search = super_files_editor_search_new ();
+    /* Ctrl+S / Ctrl+W / Ctrl+F / F3 also work while the focus is on the bar's widgets */
+    g_signal_connect_after (pane->search, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
     g_signal_connect (pane, "style-updated", G_CALLBACK (style_updated_cb), pane);
     g_signal_connect (pane, "map", G_CALLBACK (style_updated_cb), pane);
     g_signal_connect_object (gtk_settings_get_default (), "notify::gtk-theme-name",
                              G_CALLBACK (theme_changed_cb), pane, 0);
 
-    pane->search = super_files_editor_search_new ();
-    super_files_editor_search_set_view (SUPER_FILES_EDITOR_SEARCH (pane->search), GTK_SOURCE_VIEW (pane->source_view));
+    gtk_box_pack_start (GTK_BOX (pane), pane->notebook, TRUE, TRUE, 0);
     gtk_box_pack_start (GTK_BOX (pane), pane->search, FALSE, FALSE, 2);
-    /* Ctrl+S / Ctrl+F / F3 also work while the focus is on the bar's widgets */
-    g_signal_connect_after (pane->search, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
-
-    pane->scrolled = gtk_scrolled_window_new (NULL, NULL);
-    gtk_container_add (GTK_CONTAINER (pane->scrolled), pane->source_view);
-    gtk_box_pack_start (GTK_BOX (pane), pane->scrolled, TRUE, TRUE, 0);
 
     /* Show the children but not the pane itself: the window shows it on F4. */
-    gtk_widget_show_all (header);
-    gtk_widget_show_all (pane->scrolled);
-    /* the search bar stays hidden until Ctrl+F / Ctrl+H */
-
-    apply_style_scheme (pane);
+    gtk_widget_show_all (pane->notebook);
 }
 
 GtkWidget *

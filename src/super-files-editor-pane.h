@@ -16,8 +16,8 @@
 G_DECLARE_FINAL_TYPE (SuperFilesEditorPane, super_files_editor_pane, SUPER_FILES, EDITOR_PANE, GtkBox)
 
 typedef enum {
-    SUPER_FILES_EDITOR_PROMPT_CLOSE,       /* closing the pane / window */
-    SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER,  /* switching to another file */
+    SUPER_FILES_EDITOR_PROMPT_CLOSE,       /* closing one tab (name = its file) */
+    SUPER_FILES_EDITOR_PROMPT_CLOSE_ALL,   /* closing pane/window with several unsaved tabs (name = names, one per line) */
     SUPER_FILES_EDITOR_PROMPT_CONFLICT,    /* file changed on disk */
     SUPER_FILES_EDITOR_PROMPT_DELETED      /* file deleted on disk: SAVE = recreate */
 } SuperFilesEditorPrompt;
@@ -40,10 +40,11 @@ void       super_files_editor_pane_set_prompt_func (SuperFilesEditorPane       *
                                                     SuperFilesEditorPromptFunc  func,
                                                     gpointer                    user_data);
 
-/* Open a file in the pane. Asks first when the current one is modified.
- * Binary, non UTF-8 files and files over SUPER_FILES_EDITOR_MAX_SIZE are refused. */
+/* Open a file in a tab: an already open file just gets its tab selected.
+ * Binary, non UTF-8 files and files over SUPER_FILES_EDITOR_MAX_SIZE are refused (the tab shows why). */
 void       super_files_editor_pane_open           (SuperFilesEditorPane *pane,
                                                    GFile                *location);
+/* The functions below act on the current tab */
 void       super_files_editor_pane_save           (SuperFilesEditorPane *pane);
 gboolean   super_files_editor_pane_get_modified   (SuperFilesEditorPane *pane);
 gboolean   super_files_editor_pane_is_busy        (SuperFilesEditorPane *pane);
@@ -52,11 +53,24 @@ GtkTextBuffer *super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane);
 void       super_files_editor_pane_focus_editor   (SuperFilesEditorPane *pane);
 GtkWidget *super_files_editor_pane_get_search   (SuperFilesEditorPane *pane);   /* SuperFilesEditorSearch */
 
-/* If modified, asks Save / Discard / Cancel. TRUE when it is fine to
- * discard the document (nothing modified, saved, or discarded). */
-gboolean   super_files_editor_pane_confirm_close  (SuperFilesEditorPane *pane,
-                                                   gboolean              opening_other);
+/* Tabs */
+int        super_files_editor_pane_get_n_tabs     (SuperFilesEditorPane *pane);
+int        super_files_editor_pane_get_current_tab (SuperFilesEditorPane *pane);
+void       super_files_editor_pane_set_current_tab (SuperFilesEditorPane *pane, int n);
+GtkTextBuffer *super_files_editor_pane_get_tab_buffer (SuperFilesEditorPane *pane, int n);
+const char *super_files_editor_pane_get_tab_title (SuperFilesEditorPane *pane, int n);
+void       super_files_editor_pane_next_tab       (SuperFilesEditorPane *pane, gboolean forward);
+/* Close tab n after asking when it has unsaved changes. TRUE when closed. The last tab closed
+ * emits "close-request" so the window hides the pane. */
+gboolean   super_files_editor_pane_close_tab      (SuperFilesEditorPane *pane, int n);
 
-/* Signals: "close-request" (close button), "saved" (after a successful save). */
+/* Current tab only: asks Save / Close without Saving / Cancel if modified. */
+gboolean   super_files_editor_pane_confirm_close  (SuperFilesEditorPane *pane);
+/* Every tab: ONE question listing all unsaved files (Save All / Close without Saving / Cancel). */
+gboolean   super_files_editor_pane_confirm_close_all (SuperFilesEditorPane *pane);
+/* Drop all tabs (call after confirm_close_all returned TRUE) */
+void       super_files_editor_pane_close_all      (SuperFilesEditorPane *pane);
+
+/* Signals: "close-request" (close button / last tab closed), "saved" (after a successful save). */
 
 #endif /* SUPER_FILES_EDITOR_PANE_H */

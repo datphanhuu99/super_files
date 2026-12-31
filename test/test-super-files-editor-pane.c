@@ -137,21 +137,20 @@ test_close_asks (void)
 
     super_files_editor_pane_set_prompt_func (p, fake_prompt, NULL);
     prompts = 0;
-    g_assert_true (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_true (super_files_editor_pane_confirm_close (p));
     g_assert_cmpint (prompts, ==, 0);
 
     gtk_text_buffer_insert_at_cursor (buf, "x", -1);
     next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
-    g_assert_false (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_false (super_files_editor_pane_confirm_close (p));
     g_assert_cmpint (prompts, ==, 1);
     g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_CLOSE);
 
     next_choice = SUPER_FILES_EDITOR_CHOICE_DISCARD;
-    g_assert_true (super_files_editor_pane_confirm_close (p, TRUE));
-    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_OPEN_OTHER);
+    g_assert_true (super_files_editor_pane_confirm_close (p));
 
     next_choice = SUPER_FILES_EDITOR_CHOICE_SAVE;
-    g_assert_true (super_files_editor_pane_confirm_close (p, FALSE));
+    g_assert_true (super_files_editor_pane_confirm_close (p));
     g_assert_false (super_files_editor_pane_get_modified (p));
 
     g_object_unref (pane);
@@ -492,6 +491,169 @@ test_replace_read_only (void)
     g_unlink (path);
 }
 
+static GFile *
+temp_file (const char *dir, const char *name, const char *content)
+{
+    g_autofree char *path = g_build_filename (dir, name, NULL);
+
+    g_file_set_contents (path, content, -1, NULL);
+    return g_file_new_for_path (path);
+}
+
+static void
+wait_tab_loaded (SuperFilesEditorPane *p, int n)
+{
+    GtkTextBuffer *buf = super_files_editor_pane_get_tab_buffer (p, n);
+
+    for (int i = 0; i < 1500 && gtk_text_buffer_get_char_count (buf) == 0; i++) {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (2000);
+    }
+}
+
+static char *tmpdir_make (void) { return g_dir_make_tmp ("sftabsXXXXXX", NULL); }
+
+/* two files = two tabs; opening an open file selects its tab; tab titles; same name gets the folder */
+static void
+test_tabs (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autofree char *sub = g_build_filename (dir, "sub", NULL);
+    g_autoptr(GFile) a = NULL;
+    g_autoptr(GFile) b = NULL;
+    g_autoptr(GFile) a2 = NULL;
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    g_mkdir (sub, 0700);
+    a = temp_file (dir, "a.txt", "aaa\n");
+    b = temp_file (dir, "b.txt", "bbb\n");
+    a2 = temp_file (sub, "a.txt", "other a\n");
+
+    super_files_editor_pane_open (p, a);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_open (p, b);
+    wait_tab_loaded (p, 1);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 2);
+    g_assert_cmpint (super_files_editor_pane_get_current_tab (p), ==, 1);
+
+    super_files_editor_pane_open (p, a);          /* already open: jump, no new tab */
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 2);
+    g_assert_cmpint (super_files_editor_pane_get_current_tab (p), ==, 0);
+    g_assert_true (g_file_equal (super_files_editor_pane_get_location (p), a));
+
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 1), "x", -1);
+    g_assert_cmpstr (super_files_editor_pane_get_tab_title (p, 0), ==, "a.txt");
+    g_assert_cmpstr (super_files_editor_pane_get_tab_title (p, 1), ==, "* b.txt");   /* unsaved star */
+
+    super_files_editor_pane_open (p, a2);         /* same name, other folder: parent added */
+    wait_tab_loaded (p, 2);
+    g_assert_true (g_str_has_prefix (super_files_editor_pane_get_tab_title (p, 0), "a.txt ("));
+    g_assert_cmpstr (super_files_editor_pane_get_tab_title (p, 2), ==, "a.txt (sub)");
+
+    super_files_editor_pane_next_tab (p, TRUE);   /* 2 -> wraps around to 0 */
+    g_assert_cmpint (super_files_editor_pane_get_current_tab (p), ==, 0);
+    super_files_editor_pane_next_tab (p, FALSE);  /* 0 -> wraps back to 2 */
+    g_assert_cmpint (super_files_editor_pane_get_current_tab (p), ==, 2);
+    super_files_editor_pane_next_tab (p, FALSE);
+    g_assert_cmpint (super_files_editor_pane_get_current_tab (p), ==, 1);
+
+    g_object_unref (pane);
+}
+
+/* closing a dirty tab asks first; Cancel keeps it; last tab closed asks the window to hide */
+static void
+test_close_tab_asks (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autoptr(GFile) a = temp_file (dir, "a.txt", "aaa\n");
+    g_autoptr(GFile) b = temp_file (dir, "b.txt", "bbb\n");
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    super_files_editor_pane_set_prompt_func (p, fake_prompt, NULL);
+    super_files_editor_pane_open (p, a);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_open (p, b);
+    wait_tab_loaded (p, 1);
+
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 1), "x", -1);
+    prompts = 0;
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    g_assert_false (super_files_editor_pane_close_tab (p, 1));
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_CLOSE);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 2);
+
+    g_assert_true (super_files_editor_pane_close_tab (p, 0));   /* clean tab: no question */
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 1);
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_DISCARD;
+    g_assert_true (super_files_editor_pane_close_tab (p, 0));
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 0);
+
+    g_object_unref (pane);
+}
+
+static char *last_names;
+
+static SuperFilesEditorChoice
+list_prompt (SuperFilesEditorPane *pane, SuperFilesEditorPrompt kind, const char *name, gpointer data)
+{
+    prompts++;
+    last_kind = kind;
+    g_free (last_names);
+    last_names = g_strdup (name);
+    return next_choice;
+}
+
+/* closing the window: ONE question listing every unsaved tab */
+static void
+test_close_all_lists (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autoptr(GFile) a = temp_file (dir, "a.txt", "aaa\n");
+    g_autoptr(GFile) b = temp_file (dir, "b.txt", "bbb\n");
+    g_autoptr(GFile) c = temp_file (dir, "c.txt", "ccc\n");
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    g_autofree char *contents = NULL;
+    g_autofree char *bpath = g_build_filename (dir, "b.txt", NULL);
+
+    super_files_editor_pane_set_prompt_func (p, list_prompt, NULL);
+    super_files_editor_pane_open (p, a);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_open (p, b);
+    wait_tab_loaded (p, 1);
+    super_files_editor_pane_open (p, c);
+    wait_tab_loaded (p, 2);
+
+    prompts = 0;
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    g_assert_true (super_files_editor_pane_confirm_close_all (p));   /* nothing dirty: no question */
+    g_assert_cmpint (prompts, ==, 0);
+
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 0), "1", -1);
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 1), "2", -1);
+    g_assert_false (super_files_editor_pane_confirm_close_all (p));  /* Cancel */
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_cmpint (last_kind, ==, SUPER_FILES_EDITOR_PROMPT_CLOSE_ALL);
+    g_assert_cmpstr (last_names, ==, "a.txt\nb.txt");               /* both dirty tabs, clean c.txt not listed */
+
+    next_choice = SUPER_FILES_EDITOR_CHOICE_SAVE;                    /* Save All */
+    g_assert_true (super_files_editor_pane_confirm_close_all (p));
+    g_assert_cmpint (prompts, ==, 2);
+    g_file_get_contents (bpath, &contents, NULL, NULL);
+    g_assert_nonnull (strstr (contents, "2"));
+
+    super_files_editor_pane_close_all (p);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 0);
+    g_free (last_names);
+    last_names = NULL;
+    g_object_unref (pane);
+}
+
 static void
 test_refuse_latin1 (void)
 {
@@ -549,6 +711,9 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/load-edit-save", test_load_edit_save);
     g_test_add_func ("/editor-pane/refuse-binary", test_refuse_binary);
     g_test_add_func ("/editor-pane/refuse-latin1", test_refuse_latin1);
+    g_test_add_func ("/editor-pane/tabs", test_tabs);
+    g_test_add_func ("/editor-pane/close-tab-asks", test_close_tab_asks);
+    g_test_add_func ("/editor-pane/close-all-lists", test_close_all_lists);
     g_test_add_func ("/editor-pane/modified-during-save", test_modified_during_save);
     g_test_add_func ("/editor-pane/close-asks", test_close_asks);
     g_test_add_func ("/editor-pane/save-conflict", test_save_conflict);

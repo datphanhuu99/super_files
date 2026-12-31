@@ -269,10 +269,10 @@ super_files_editor_search_set_view (SuperFilesEditorSearch *search, GtkSourceVie
     ctx = g_object_get_data (G_OBJECT (buffer), "sf-search-context");
     if (ctx == NULL) {
         ctx = gtk_source_search_context_new (buffer, search->settings);
-        gtk_source_search_context_set_highlight (ctx, TRUE);
         g_object_set_data_full (G_OBJECT (buffer), "sf-search-context", ctx, g_object_unref);
     }
     search->context = ctx;
+    gtk_source_search_context_set_highlight (ctx, gtk_widget_get_visible (GTK_WIDGET (search)));
     search->count_id = g_signal_connect (ctx, "notify::occurrences-count", G_CALLBACK (context_changed_cb), search);
     search->error_id = g_signal_connect (ctx, "notify::regex-error", G_CALLBACK (context_changed_cb), search);
     search->mark_id = g_signal_connect (buffer, "mark-set", G_CALLBACK (mark_set_cb), search);

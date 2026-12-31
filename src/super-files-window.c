@@ -2410,9 +2410,10 @@ super_files_window_close_editor (SuperFilesWindow *window)
     if (!super_files_window_editor_showing (window)) {
         return TRUE;
     }
-    if (!super_files_editor_pane_confirm_close (SUPER_FILES_EDITOR_PANE (window->details->editor_pane), FALSE)) {
+    if (!super_files_editor_pane_confirm_close_all (SUPER_FILES_EDITOR_PANE (window->details->editor_pane))) {
         return FALSE;
     }
+    super_files_editor_pane_close_all (SUPER_FILES_EDITOR_PANE (window->details->editor_pane));
     gtk_widget_hide (window->details->editor_pane);
     return TRUE;
 }
