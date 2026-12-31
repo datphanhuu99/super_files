@@ -25,6 +25,7 @@ struct _SuperFilesEditorSearch {
     gulong count_id, error_id, mark_id;
     gboolean read_only;
     gboolean replace_mode;
+    gboolean after_replace;  /* last action was Replace All: 0 matches left is expected, not an error */
     guint flash_id;      /* "Replaced N" message timer */
 };
 
@@ -72,6 +73,9 @@ update_status (SuperFilesEditorSearch *search)
         if (total < 0) {
             text = g_strdup ("…");
             gtk_style_context_remove_class (ctx, "error");
+        } else if (total == 0 && search->after_replace) {
+            text = g_strdup (_("0 results"));   /* neutral: everything was replaced */
+            gtk_style_context_remove_class (ctx, "error");
         } else if (total == 0) {
             text = g_strdup (_("No results"));
             gtk_style_context_add_class (ctx, "error");
@@ -81,6 +85,9 @@ update_status (SuperFilesEditorSearch *search)
 
             get_cursor_range (search, &s, &e);
             pos = gtk_source_search_context_get_occurrence_position (search->context, &s, &e);
+            if (pos <= 0 && total == 1) {
+                pos = 1;    /* "1/1" in both states, not "1 result" vs "1/1" */
+            }
             if (pos > 0) {
                 text = g_strdup_printf ("%d/%d", pos, total);
             } else {
@@ -162,6 +169,7 @@ search_entry_changed_cb (GtkEditable *entry, gpointer user_data)
     const char *text = gtk_entry_get_text (GTK_ENTRY (entry));
 
     g_clear_handle_id (&search->flash_id, g_source_remove);
+    search->after_replace = FALSE;
     gtk_source_search_settings_set_search_text (search->settings, *text != '\0' ? text : NULL);
     jump (search, TRUE, TRUE);   /* incremental: nearest match from the cursor */
     update_status (search);
@@ -172,6 +180,7 @@ option_toggled_cb (GtkToggleButton *button, gpointer user_data)
 {
     SuperFilesEditorSearch *search = user_data;
 
+    search->after_replace = FALSE;
     gtk_source_search_settings_set_case_sensitive (search->settings,
         gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (search->case_check)));
     gtk_source_search_settings_set_regex_enabled (search->settings,
@@ -408,6 +417,7 @@ super_files_editor_search_replace_all (SuperFilesEditorSearch *search)
         g_error_free (error);
         return;
     }
+    search->after_replace = TRUE;
     if (before > 0) {
         g_autofree char *msg = g_strdup_printf (ngettext ("Replaced %d match", "Replaced %d matches", before), before);
 
@@ -427,9 +437,16 @@ next_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_next (
 static void
 close_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_close (data); }
 static void
-replace_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_replace_one (data); }
+focus_view (SuperFilesEditorSearch *search)
+{
+    if (search->view != NULL) {
+        gtk_widget_grab_focus (GTK_WIDGET (search->view));   /* so Ctrl+Z undoes right away */
+    }
+}
 static void
-replace_all_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_replace_all (data); }
+replace_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_replace_one (data); focus_view (data); }
+static void
+replace_all_clicked_cb (GtkButton *b, gpointer data) { super_files_editor_search_replace_all (data); focus_view (data); }
 
 static void
 super_files_editor_search_dispose (GObject *object)

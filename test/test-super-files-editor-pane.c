@@ -374,6 +374,53 @@ send_key (GtkWidget *widget, guint keyval)
     return handled;
 }
 
+/* GTK_THEME=Adwaita:dark: the editor must follow the dark scheme (dark background, light text),
+ * whatever the theme CSS says. Skipped when the test is not run with a dark GTK_THEME. */
+static void
+test_dark_scheme (void)
+{
+    const char *theme = g_getenv ("GTK_THEME");
+    g_autofree char *path = NULL;
+    GtkWidget *window, *pane;
+    GtkSourceBuffer *buffer;
+    GtkSourceStyleScheme *scheme;
+    GtkWidget *view = NULL;
+    GtkStyleContext *ctx;
+    GdkRGBA bg, fg;
+
+    if (theme == NULL || strstr (theme, "dark") == NULL) {
+        g_test_skip ("needs GTK_THEME=Adwaita:dark");
+        return;
+    }
+    window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    pane = open_temp ("int main(void) { return 0; }\n", &path);
+    gtk_container_add (GTK_CONTAINER (window), pane);
+    gtk_widget_show (pane);
+    gtk_window_present (GTK_WINDOW (window));
+    for (int i = 0; i < 200; i++) {
+        spin ();
+        g_usleep (2000);
+    }
+    buffer = GTK_SOURCE_BUFFER (super_files_editor_pane_get_buffer (SUPER_FILES_EDITOR_PANE (pane)));
+    scheme = gtk_source_buffer_get_style_scheme (buffer);
+    g_assert_nonnull (scheme);
+    g_assert_cmpstr (gtk_source_style_scheme_get_id (scheme), ==, "cobalt");
+
+    super_files_editor_pane_focus_editor (SUPER_FILES_EDITOR_PANE (pane));
+    view = gtk_window_get_focus (GTK_WINDOW (window));
+    g_assert_true (GTK_SOURCE_IS_VIEW (view));
+    ctx = gtk_widget_get_style_context (view);
+    gtk_style_context_get_background_color (ctx, GTK_STATE_FLAG_NORMAL, &bg);
+    gtk_style_context_get_color (ctx, GTK_STATE_FLAG_NORMAL, &fg);
+    /* dark navy background, light text: contrast must be high and the background dark */
+    g_assert_cmpfloat (0.299 * bg.red + 0.587 * bg.green + 0.114 * bg.blue, <, 0.25);
+    g_assert_cmpfloat (0.299 * fg.red + 0.587 * fg.green + 0.114 * fg.blue, >, 0.6);
+
+    gtk_widget_destroy (window);
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
 static GtkWidget *
 focus_of (GtkWidget *window)
 {
@@ -511,5 +558,6 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/replace-read-only", test_replace_read_only);
     g_test_add_func ("/editor-pane/regex-and-replace-message", test_regex_and_replace_message);
     g_test_add_func ("/editor-pane/search-keys", test_search_keys);
+    g_test_add_func ("/editor-pane/dark-scheme", test_dark_scheme);
     return g_test_run ();
 }

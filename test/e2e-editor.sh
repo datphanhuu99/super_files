@@ -55,7 +55,10 @@ xdotool key ctrl+h; sleep 0.5; xdotool type "Q"; sleep 0.3          # focus ph�
 xdotool key shift+Tab; sleep 0.3; xdotool type "Y"; sleep 0.5       # Find (Tab từ Replace lùi về Find)
 xdotool key Tab; sleep 0.2; xdotool key Tab; sleep 0.2; xdotool key Tab; sleep 0.2   # Replace -> nút Replace -> Replace All
 xdotool key Return; sleep 1
-xdotool key ctrl+s; sleep 2
+# focus về editor sau Replace All: Ctrl+Z hoàn tác ngay (một bước), Ctrl+Shift+Z làm lại
+xdotool key ctrl+z; sleep 0.5; save
+has Y && ! has Q || fail "Ctrl+Z ngay sau Replace All không hoàn tác (focus không về editor?)"
+xdotool key ctrl+shift+z; sleep 0.5; save
 if [ "${E2E_BREAK:-0}" = 1 ]; then has NOPE || fail "E2E_BREAK: assert cố ý hỏng (chứng minh khối tìm/thay có chạy)"; fi
 has Q && ! has Y || fail "Ctrl+H/Tab/Replace All: không thay Y bằng Q"
 # Esc (focus đang ở nút Replace All) đóng thanh, gõ tiếp vào editor

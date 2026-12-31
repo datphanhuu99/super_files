@@ -64,3 +64,13 @@ test('Editor Pane test',
   ),
   args: []
 )
+
+test('Editor Pane dark theme test',
+  executable('test-super-files-editor-pane-dark',
+    [ 'test-super-files-editor-pane.c', '../src/super-files-editor-pane.c', '../src/super-files-editor-search.c' ],
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, gtksourceview ],
+  ),
+  args: [ '-p', '/editor-pane/dark-scheme' ],
+  env: { 'GTK_THEME': 'Adwaita:dark' },
+)
