@@ -740,11 +740,25 @@ view_draw_after_cb (GtkWidget *widget, cairo_t *cr, gpointer user_data)
     }
     gtk_style_context_get_color (ctx, GTK_STATE_FLAG_NORMAL, &fg);
     /* extra selections look like the main one: the selection colour of the theme, a bit transparent */
-    gtk_style_context_get_background_color (ctx, GTK_STATE_FLAG_SELECTED, &sel);
+    sel = fg;
+    if (GTK_SOURCE_IS_BUFFER (mc->buffer)) {
+        GtkSourceStyleScheme *scheme = gtk_source_buffer_get_style_scheme (GTK_SOURCE_BUFFER (mc->buffer));
+        GtkSourceStyle *style = scheme != NULL ? gtk_source_style_scheme_get_style (scheme, "selection") : NULL;
+        g_autofree char *bg = NULL;
+
+        if (style != NULL) {
+            g_object_get (style, "background", &bg, NULL);
+        }
+        if (bg != NULL) {
+            gdk_rgba_parse (&sel, bg);      /* the very colour of the main selection */
+        } else {
+            gtk_style_context_get_background_color (ctx, GTK_STATE_FLAG_SELECTED, &sel);
+        }
+    }
     if (sel.alpha < 0.1) {
         sel = fg;
     }
-    sel.alpha = 0.65;
+    sel.alpha = 0.7;
 
     cairo_save (cr);
     gtk_cairo_transform_to_window (cr, widget, win);
