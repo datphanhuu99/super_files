@@ -20,7 +20,9 @@ typedef enum {
     SUPER_FILES_MC_MOVE_LEFT,
     SUPER_FILES_MC_MOVE_RIGHT,
     SUPER_FILES_MC_MOVE_HOME,
-    SUPER_FILES_MC_MOVE_END
+    SUPER_FILES_MC_MOVE_END,
+    SUPER_FILES_MC_MOVE_UP,
+    SUPER_FILES_MC_MOVE_DOWN
 } SuperFilesMulticursorMove;
 
 SuperFilesEditorMulticursor *super_files_editor_multicursor_new (GtkSourceView *view);
@@ -39,7 +41,13 @@ void     super_files_editor_multicursor_insert_text   (SuperFilesEditorMulticurs
 void     super_files_editor_multicursor_backspace     (SuperFilesEditorMulticursor *mc);
 void     super_files_editor_multicursor_delete        (SuperFilesEditorMulticursor *mc);
 void     super_files_editor_multicursor_newline       (SuperFilesEditorMulticursor *mc);
-void     super_files_editor_multicursor_move          (SuperFilesEditorMulticursor *mc, SuperFilesMulticursorMove how);
+/* Move every cursor; extend = Shift held: keep each selection anchor and grow the selections */
+void     super_files_editor_multicursor_move          (SuperFilesEditorMulticursor *mc, SuperFilesMulticursorMove how, gboolean extend);
+/* Paste: when the text has as many lines as there are cursors, each cursor gets one line (like Sublime),
+ * otherwise every cursor gets the whole text */
+void     super_files_editor_multicursor_paste_text    (SuperFilesEditorMulticursor *mc, const char *text);
+/* All selections, in document order, joined by newlines (NULL when nothing is selected) */
+char    *super_files_editor_multicursor_get_selected_text (SuperFilesEditorMulticursor *mc);
 
 /* Event hooks: return TRUE when the event was consumed */
 gboolean super_files_editor_multicursor_handle_key    (SuperFilesEditorMulticursor *mc, GdkEventKey *event);

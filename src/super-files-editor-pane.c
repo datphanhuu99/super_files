@@ -221,7 +221,9 @@ apply_style_scheme (SuperFilesEditorPane *pane)
         /* the selected tab must stand out: bold, and a brighter underline in dark themes */
         gtk_css_provider_load_from_data (pane->tab_css, is_dark
             ? ".sf-tabs tab:checked { box-shadow: inset 0 -3px #78aeed; } .sf-tabs tab:checked label { font-weight: bold; }"
-            : ".sf-tabs tab:checked label { font-weight: bold; }", -1, NULL);
+              " textview.scrubber { background-color: rgba(255,255,255,0.22); border: 1px solid rgba(255,255,255,0.55); }"
+            : ".sf-tabs tab:checked label { font-weight: bold; }"
+              " textview.scrubber { background-color: rgba(0,0,0,0.14); border: 1px solid rgba(0,0,0,0.45); }", -1, NULL);
     }
     /* Some GTK themes paint their own text background over the scheme (white
      * box with light text in dark themes): pin background and text colours
@@ -826,7 +828,13 @@ doc_new (SuperFilesEditorPane *pane)
         /* minimap: follows the buffer's style scheme, so it is light/dark with the editor */
         doc->map = gtk_source_map_new ();
         gtk_source_map_set_view (GTK_SOURCE_MAP (doc->map), GTK_SOURCE_VIEW (doc->source_view));
-        gtk_widget_set_size_request (doc->map, 90, -1);
+        gtk_widget_set_size_request (doc->map, 80, -1);
+        {
+            PangoFontDescription *fd = pango_font_description_from_string ("Monospace 2");   /* readable, fills the column */
+
+            g_object_set (doc->map, "font-desc", fd, NULL);
+            pango_font_description_free (fd);
+        }
         gtk_widget_set_no_show_all (doc->map, TRUE);
         gtk_widget_set_visible (doc->map, pane->minimap);
         gtk_style_context_add_class (gtk_widget_get_style_context (doc->map), "sf-editor");
@@ -1189,15 +1197,18 @@ view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 
         if (state == GDK_CONTROL_MASK) {
             if (event->keyval == GDK_KEY_f || event->keyval == GDK_KEY_F) {
+                super_files_editor_multicursor_clear (doc->mc);   /* the bar takes the keys: no silent extra carets */
                 super_files_editor_search_show (search, FALSE);
                 return TRUE;
             }
             if (event->keyval == GDK_KEY_h || event->keyval == GDK_KEY_H) {
+                super_files_editor_multicursor_clear (doc->mc);
                 super_files_editor_search_show (search, TRUE);
                 return TRUE;
             }
         }
         if (event->keyval == GDK_KEY_F3 && (state == 0 || state == GDK_SHIFT_MASK)) {
+            super_files_editor_multicursor_clear (doc->mc);
             if (!gtk_widget_get_visible (pane->search)) {
                 super_files_editor_search_show (search, FALSE);
             } else if (shift) {

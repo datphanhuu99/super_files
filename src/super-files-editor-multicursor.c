@@ -22,10 +22,12 @@ G_DEFINE_TYPE (SuperFilesEditorMulticursor, super_files_editor_multicursor, G_TY
 
 /* ---- helpers ---- */
 
+/* mc->view is a weak pointer: it becomes NULL when the view is destroyed, even if something (a pending
+ * clipboard request) still holds a reference to us */
 static gboolean
 editable (SuperFilesEditorMulticursor *mc)
 {
-    return gtk_text_view_get_editable (GTK_TEXT_VIEW (mc->view));
+    return mc->view != NULL && gtk_text_view_get_editable (GTK_TEXT_VIEW (mc->view));
 }
 
 static void
@@ -57,7 +59,9 @@ cursor_free (SuperFilesEditorMulticursor *mc, Cursor *c)
 static void
 redraw (SuperFilesEditorMulticursor *mc)
 {
-    gtk_widget_queue_draw (GTK_WIDGET (mc->view));
+    if (mc->view != NULL) {
+        gtk_widget_queue_draw (GTK_WIDGET (mc->view));
+    }
 }
 
 guint
@@ -76,7 +80,7 @@ super_files_editor_multicursor_clear (SuperFilesEditorMulticursor *mc)
     redraw (mc);
 }
 
-typedef struct { GtkTextIter start, end; Cursor *c; } Range;   /* c == NULL: the primary cursor */
+typedef struct { GtkTextIter start, end; Cursor *c; guint index; } Range;   /* index: position in document order */   /* c == NULL: the primary cursor */
 
 static int
 range_cmp (gconstpointer a, gconstpointer b)
@@ -270,7 +274,9 @@ super_files_editor_multicursor_select_next (SuperFilesEditorMulticursor *mc)
     if (found) {
         add_selection (mc, &ms, &me);
         normalize (mc);
-        gtk_text_view_scroll_to_iter (GTK_TEXT_VIEW (mc->view), &me, 0.1, FALSE, 0, 0);
+        if (mc->view != NULL) {
+            gtk_text_view_scroll_to_iter (GTK_TEXT_VIEW (mc->view), &me, 0.1, FALSE, 0, 0);
+        }
     }
     return found;
 }
@@ -331,6 +337,7 @@ for_each_cursor (SuperFilesEditorMulticursor *mc, CursorOp op, gpointer data)
 
         gtk_text_buffer_get_iter_at_mark (mc->buffer, &r->start, g_ptr_array_index (marks, 2 * i));
         gtk_text_buffer_get_iter_at_mark (mc->buffer, &r->end, g_ptr_array_index (marks, 2 * i + 1));
+        r->index = (guint) i;
         op (mc, r, data);
         /* where the cursor ended up */
         if (r->c != NULL) {
@@ -347,7 +354,9 @@ for_each_cursor (SuperFilesEditorMulticursor *mc, CursorOp op, gpointer data)
     g_ptr_array_free (marks, TRUE);
     g_array_free (arr, TRUE);
     normalize (mc);
-    gtk_text_view_scroll_mark_onscreen (GTK_TEXT_VIEW (mc->view), gtk_text_buffer_get_insert (mc->buffer));
+    if (mc->view != NULL) {
+        gtk_text_view_scroll_mark_onscreen (GTK_TEXT_VIEW (mc->view), gtk_text_buffer_get_insert (mc->buffer));
+    }
 }
 
 static void
@@ -407,6 +416,58 @@ op_newline (SuperFilesEditorMulticursor *mc, Range *r, gpointer data)
     op_insert (mc, r, text);
 }
 
+static void
+op_insert_each (SuperFilesEditorMulticursor *mc, Range *r, gpointer data)
+{
+    char **lines = data;
+
+    op_insert (mc, r, lines[r->index]);
+}
+
+void
+super_files_editor_multicursor_paste_text (SuperFilesEditorMulticursor *mc, const char *text)
+{
+    g_auto(GStrv) lines = NULL;
+    guint n;
+
+    if (!editable (mc) || text == NULL || *text == '\0') {
+        return;
+    }
+    lines = g_strsplit (text, "\n", -1);
+    n = g_strv_length (lines);
+    if (n > 1 && *lines[n - 1] == '\0') {         /* a trailing newline does not make another line */
+        g_free (lines[n - 1]);
+        lines[n - 1] = NULL;
+        n--;
+    }
+    if (n > 1 && n == super_files_editor_multicursor_get_n_cursors (mc)) {
+        for_each_cursor (mc, op_insert_each, lines);   /* one line per cursor, top to bottom */
+    } else {
+        for_each_cursor (mc, op_insert, (gpointer) text);
+    }
+}
+
+char *
+super_files_editor_multicursor_get_selected_text (SuperFilesEditorMulticursor *mc)
+{
+    GArray *arr = collect (mc);
+    GString *out = g_string_new (NULL);
+    gboolean any = FALSE;
+
+    for (guint i = 0; i < arr->len; i++) {
+        Range *r = &g_array_index (arr, Range, i);
+
+        if (!gtk_text_iter_equal (&r->start, &r->end)) {
+            g_autofree char *t = gtk_text_iter_get_text (&r->start, &r->end);
+
+            g_string_append_printf (out, "%s%s", any ? "\n" : "", t);
+            any = TRUE;
+        }
+    }
+    g_array_free (arr, TRUE);
+    return g_string_free (out, !any);
+}
+
 void
 super_files_editor_multicursor_insert_text (SuperFilesEditorMulticursor *mc, const char *text)
 {
@@ -439,46 +500,86 @@ super_files_editor_multicursor_newline (SuperFilesEditorMulticursor *mc)
     }
 }
 
-static void
-op_move (SuperFilesEditorMulticursor *mc, Range *r, gpointer data)
+/* where a caret goes for one movement; up/down keep the column (a shorter line: its end) */
+static GtkTextIter
+moved (SuperFilesEditorMulticursor *mc, GtkTextIter it, SuperFilesMulticursorMove how)
 {
-    SuperFilesMulticursorMove how = GPOINTER_TO_INT (data);
-    GtkTextIter p;
-
-    /* collapse a selection to the side we move towards, otherwise step */
     switch (how) {
     case SUPER_FILES_MC_MOVE_LEFT:
-        p = r->start;
-        if (gtk_text_iter_equal (&r->start, &r->end)) {
-            gtk_text_iter_backward_cursor_position (&p);
-        }
+        gtk_text_iter_backward_cursor_position (&it);
         break;
     case SUPER_FILES_MC_MOVE_RIGHT:
-        p = r->end;
-        if (gtk_text_iter_equal (&r->start, &r->end)) {
-            gtk_text_iter_forward_cursor_position (&p);
-        }
+        gtk_text_iter_forward_cursor_position (&it);
         break;
     case SUPER_FILES_MC_MOVE_HOME:
-        p = r->start;
-        gtk_text_iter_set_line_offset (&p, 0);
+        gtk_text_iter_set_line_offset (&it, 0);
         break;
-    default:
-        p = r->end;
-        if (!gtk_text_iter_ends_line (&p)) {
-            gtk_text_iter_forward_to_line_end (&p);
+    case SUPER_FILES_MC_MOVE_END:
+        if (!gtk_text_iter_ends_line (&it)) {
+            gtk_text_iter_forward_to_line_end (&it);
         }
         break;
+    default: {
+        int line = gtk_text_iter_get_line (&it) + (how == SUPER_FILES_MC_MOVE_DOWN ? 1 : -1);
+        int col = gtk_text_iter_get_line_offset (&it);
+        GtkTextIter end;
+
+        if (line < 0 || line >= gtk_text_buffer_get_line_count (mc->buffer)) {
+            break;
+        }
+        gtk_text_buffer_get_iter_at_line (mc->buffer, &it, line);
+        end = it;
+        if (!gtk_text_iter_ends_line (&end)) {
+            gtk_text_iter_forward_to_line_end (&end);
+        }
+        gtk_text_iter_set_line_offset (&it, MIN (col, gtk_text_iter_get_line_offset (&end)));
+        break;
     }
-    r->start = p;
-    r->end = p;
+    }
+    return it;
+}
+
+static void
+move_one (SuperFilesEditorMulticursor *mc, GtkTextMark *insert, GtkTextMark *bound, gboolean primary,
+          SuperFilesMulticursorMove how, gboolean extend)
+{
+    GtkTextIter ins, bd, to;
+
+    gtk_text_buffer_get_iter_at_mark (mc->buffer, &ins, insert);
+    gtk_text_buffer_get_iter_at_mark (mc->buffer, &bd, bound);
+    if (!extend && !gtk_text_iter_equal (&ins, &bd) &&
+        (how == SUPER_FILES_MC_MOVE_LEFT || how == SUPER_FILES_MC_MOVE_RIGHT)) {
+        /* a selection collapses to the side we move towards */
+        gboolean ins_first = gtk_text_iter_compare (&ins, &bd) < 0;
+
+        to = (how == SUPER_FILES_MC_MOVE_LEFT) == ins_first ? ins : bd;
+    } else {
+        to = moved (mc, ins, how);
+    }
+    if (extend) {
+        gtk_text_buffer_move_mark (mc->buffer, insert, &to);       /* the anchor stays: the selection grows */
+    } else if (primary) {
+        gtk_text_buffer_place_cursor (mc->buffer, &to);
+    } else {
+        gtk_text_buffer_move_mark (mc->buffer, insert, &to);
+        gtk_text_buffer_move_mark (mc->buffer, bound, &to);
+    }
 }
 
 void
-super_files_editor_multicursor_move (SuperFilesEditorMulticursor *mc, SuperFilesMulticursorMove how)
+super_files_editor_multicursor_move (SuperFilesEditorMulticursor *mc, SuperFilesMulticursorMove how, gboolean extend)
 {
-    /* moving is not an edit: no user action needed, but reuse the same walk */
-    for_each_cursor (mc, op_move, GINT_TO_POINTER (how));
+    move_one (mc, gtk_text_buffer_get_insert (mc->buffer), gtk_text_buffer_get_selection_bound (mc->buffer),
+              TRUE, how, extend);
+    for (GList *l = mc->extra; l != NULL; l = l->next) {
+        Cursor *c = l->data;
+
+        move_one (mc, c->insert, c->bound, FALSE, how, extend);
+    }
+    normalize (mc);
+    if (mc->view != NULL) {
+        gtk_text_view_scroll_mark_onscreen (GTK_TEXT_VIEW (mc->view), gtk_text_buffer_get_insert (mc->buffer));
+    }
 }
 
 /* ---- events ---- */
@@ -488,7 +589,10 @@ paste_received_cb (GtkClipboard *clipboard, const char *text, gpointer user_data
 {
     SuperFilesEditorMulticursor *mc = user_data;
 
-    super_files_editor_multicursor_insert_text (mc, text);
+    /* the view may be gone by now (tab closed while the clipboard answered): mc->view is then NULL */
+    if (mc->view != NULL) {
+        super_files_editor_multicursor_paste_text (mc, text);
+    }
     g_object_unref (mc);
 }
 
@@ -526,38 +630,51 @@ super_files_editor_multicursor_handle_key (SuperFilesEditorMulticursor *mc, GdkE
         }
         return TRUE;
     }
+    if (state == GDK_CONTROL_MASK && (kv == GDK_KEY_c || kv == GDK_KEY_C || kv == GDK_KEY_x || kv == GDK_KEY_X)) {
+        g_autofree char *sel = super_files_editor_multicursor_get_selected_text (mc);
+
+        /* copy every selection, one per line */
+        if (sel != NULL && mc->view != NULL) {
+            gtk_clipboard_set_text (gtk_widget_get_clipboard (GTK_WIDGET (mc->view), GDK_SELECTION_CLIPBOARD), sel, -1);
+            if (kv == GDK_KEY_x || kv == GDK_KEY_X) {
+                super_files_editor_multicursor_delete (mc);
+            }
+        }
+        return TRUE;
+    }
     if (state == 0 || state == GDK_SHIFT_MASK) {
+        gboolean ext = (state == GDK_SHIFT_MASK);
+        SuperFilesMulticursorMove how = SUPER_FILES_MC_MOVE_LEFT;
+        gboolean is_move = TRUE;
+
+        switch (kv) {
+        case GDK_KEY_Left: case GDK_KEY_KP_Left: how = SUPER_FILES_MC_MOVE_LEFT; break;
+        case GDK_KEY_Right: case GDK_KEY_KP_Right: how = SUPER_FILES_MC_MOVE_RIGHT; break;
+        case GDK_KEY_Home: how = SUPER_FILES_MC_MOVE_HOME; break;
+        case GDK_KEY_End: how = SUPER_FILES_MC_MOVE_END; break;
+        case GDK_KEY_Up: case GDK_KEY_KP_Up: how = SUPER_FILES_MC_MOVE_UP; break;
+        case GDK_KEY_Down: case GDK_KEY_KP_Down: how = SUPER_FILES_MC_MOVE_DOWN; break;
+        default: is_move = FALSE; break;
+        }
+        if (is_move) {
+            super_files_editor_multicursor_move (mc, how, ext);   /* every cursor, Shift grows the selections */
+            return TRUE;
+        }
         switch (kv) {
         case GDK_KEY_BackSpace:
-            super_files_editor_multicursor_backspace (mc);
-            return TRUE;
+            if (state == 0) { super_files_editor_multicursor_backspace (mc); return TRUE; }
+            break;
         case GDK_KEY_Delete:
         case GDK_KEY_KP_Delete:
-            super_files_editor_multicursor_delete (mc);
-            return TRUE;
+            if (state == 0) { super_files_editor_multicursor_delete (mc); return TRUE; }
+            break;
         case GDK_KEY_Return:
         case GDK_KEY_KP_Enter:
-            super_files_editor_multicursor_newline (mc);
-            return TRUE;
-        case GDK_KEY_Left:
-        case GDK_KEY_KP_Left:
-            if (state == 0) { super_files_editor_multicursor_move (mc, SUPER_FILES_MC_MOVE_LEFT); return TRUE; }
+            if (state == 0) { super_files_editor_multicursor_newline (mc); return TRUE; }
             break;
-        case GDK_KEY_Right:
-        case GDK_KEY_KP_Right:
-            if (state == 0) { super_files_editor_multicursor_move (mc, SUPER_FILES_MC_MOVE_RIGHT); return TRUE; }
-            break;
-        case GDK_KEY_Home:
-            if (state == 0) { super_files_editor_multicursor_move (mc, SUPER_FILES_MC_MOVE_HOME); return TRUE; }
-            break;
-        case GDK_KEY_End:
-            if (state == 0) { super_files_editor_multicursor_move (mc, SUPER_FILES_MC_MOVE_END); return TRUE; }
-            break;
-        case GDK_KEY_Up:
-        case GDK_KEY_Down:
         case GDK_KEY_Page_Up:
         case GDK_KEY_Page_Down:
-            super_files_editor_multicursor_clear (mc);   /* vertical movement is not supported: back to one cursor */
+            super_files_editor_multicursor_clear (mc);   /* paging is not multi-cursor: back to one cursor */
             return FALSE;
         default:
             break;
@@ -622,8 +739,12 @@ view_draw_after_cb (GtkWidget *widget, cairo_t *cr, gpointer user_data)
         return FALSE;
     }
     gtk_style_context_get_color (ctx, GTK_STATE_FLAG_NORMAL, &fg);
-    sel = fg;
-    sel.alpha = 0.3;
+    /* extra selections look like the main one: the selection colour of the theme, a bit transparent */
+    gtk_style_context_get_background_color (ctx, GTK_STATE_FLAG_SELECTED, &sel);
+    if (sel.alpha < 0.1) {
+        sel = fg;
+    }
+    sel.alpha = 0.65;
 
     cairo_save (cr);
     gtk_cairo_transform_to_window (cr, widget, win);
@@ -677,12 +798,15 @@ super_files_editor_multicursor_dispose (GObject *object)
     SuperFilesEditorMulticursor *mc = SUPER_FILES_EDITOR_MULTICURSOR (object);
 
     if (mc->view != NULL) {
+        g_object_remove_weak_pointer (G_OBJECT (mc->view), (gpointer *) &mc->view);
+        mc->view = NULL;
+    }
+    if (mc->buffer != NULL) {
         for (GList *l = mc->extra; l != NULL; l = l->next) {
             cursor_free (mc, l->data);
         }
         g_clear_pointer (&mc->extra, g_list_free);
         g_clear_object (&mc->buffer);
-        mc->view = NULL;
     }
     G_OBJECT_CLASS (super_files_editor_multicursor_parent_class)->dispose (object);
 }
@@ -704,6 +828,7 @@ super_files_editor_multicursor_new (GtkSourceView *view)
     SuperFilesEditorMulticursor *mc = g_object_new (SUPER_FILES_TYPE_EDITOR_MULTICURSOR, NULL);
 
     mc->view = view;
+    g_object_add_weak_pointer (G_OBJECT (view), (gpointer *) &mc->view);
     mc->buffer = g_object_ref (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
     mc->draw_id = g_signal_connect_after (view, "draw", G_CALLBACK (view_draw_after_cb), mc);
     /* the multi-cursor lives and dies with the view */

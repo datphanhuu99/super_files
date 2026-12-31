@@ -118,6 +118,10 @@ xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+d; sleep 0.3; xdotool key Escape
 xdotool type "Z"; sleep 0.3; save
 [ "$(grep -o Z "$T/data/m.txt" | wc -l)" = 1 ] || fail "Esc không về một con trỏ (Z gõ ra nhiều chỗ)"
 alive || fail "app thoát sau đa con trỏ (Ctrl+D lên Add Bookmark?)"
+# Ctrl+F khi có con trỏ phụ thu về một con trỏ (không để caret phụ vẽ mà không nhận phím)
+xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+d; sleep 0.3; xdotool key ctrl+f; sleep 0.5; xdotool key Escape; sleep 0.3
+xdotool type "Y"; sleep 0.3; save
+[ "$(grep -o Y "$T/data/m.txt" | wc -l)" -le 1 ] || fail "Ctrl+F không thu con trỏ phụ về một"
 xdotool key ctrl+shift+m; sleep 1                                               # minimap bật/tắt không làm hỏng gì
 xdotool key ctrl+shift+m; sleep 0.5
 

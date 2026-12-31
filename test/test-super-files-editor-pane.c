@@ -922,6 +922,142 @@ test_mc_move (void)
     g_object_unref (view);
 }
 
+/* Up/Down move every cursor and keep the column; Shift extends every selection */
+static void
+test_mc_vertical_and_shift (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("abcd\nabcd\nab\nabcd\n", &mc);
+    g_autofree char *t = NULL;
+    g_autofree char *sel = NULL;
+
+    place (view, 0, 2);
+    add_at (mc, view, 1, 2);
+    g_assert_true (key (mc, GDK_KEY_Down, 0));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);    /* not merged into one */
+    super_files_editor_multicursor_insert_text (mc, "-");
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "abcd\nab-cd\nab-\nabcd\n");                             /* line 3 is short: caret at its end */
+    key (mc, GDK_KEY_Up, 0);
+    super_files_editor_multicursor_insert_text (mc, "+");
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "abc+d\nab-+cd\nab-\nabcd\n");                           /* back on lines 0 and 1, column kept */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    key (mc, GDK_KEY_Up, 0);                                                         /* the top one cannot go up: they meet and merge */
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);
+
+    /* Shift+Right grows both selections */
+    g_object_unref (view);
+    view = mc_view ("abcd\nabcd\n", &mc);
+    place (view, 0, 1);
+    add_at (mc, view, 1, 1);
+    g_assert_true (key (mc, GDK_KEY_Right, GDK_SHIFT_MASK));
+    g_assert_true (key (mc, GDK_KEY_Right, GDK_SHIFT_MASK));
+    sel = super_files_editor_multicursor_get_selected_text (mc);
+    g_assert_cmpstr (sel, ==, "bc\nbc");                                             /* copied text: one selection per line */
+    super_files_editor_multicursor_insert_text (mc, "X");
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "aXd\naXd\n");
+    key (mc, GDK_KEY_End, GDK_SHIFT_MASK);
+    g_free (sel);
+    sel = super_files_editor_multicursor_get_selected_text (mc);
+    g_assert_cmpstr (sel, ==, "d\nd");
+
+    g_object_unref (view);
+}
+
+/* pasting as many lines as there are cursors gives each cursor one line */
+static void
+test_mc_paste_lines (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("a\nb\nc\n", &mc);
+    g_autofree char *t = NULL;
+
+    place (view, 0, 1);
+    add_at (mc, view, 1, 1);
+    add_at (mc, view, 2, 1);
+    super_files_editor_multicursor_paste_text (mc, "1\n2\n3\n");
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "a1\nb2\nc3\n");
+
+    super_files_editor_multicursor_paste_text (mc, "x\ny");                          /* 2 lines, 3 cursors: whole text everywhere */
+    g_free (t);
+    t = text_of (view);
+    g_assert_cmpstr (t, ==, "a1x\ny\nb2x\ny\nc3x\ny\n");
+    g_object_unref (view);
+}
+
+/* a clipboard answer arriving after the view is gone must not touch freed memory (run under ASan) */
+static void
+test_mc_view_gone (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("a\nb\n", &mc);
+
+    g_object_ref (mc);                      /* what a pending clipboard request holds */
+    place (view, 0, 1);
+    add_at (mc, view, 1, 1);
+    g_object_unref (view);                  /* tab closed */
+    super_files_editor_multicursor_paste_text (mc, "zz");
+    super_files_editor_multicursor_insert_text (mc, "q");
+    super_files_editor_multicursor_move (mc, SUPER_FILES_MC_MOVE_RIGHT, FALSE);
+    super_files_editor_multicursor_clear (mc);
+    g_object_unref (mc);
+}
+
+/* Ctrl+click adds a cursor where you click, a plain click goes back to one cursor */
+static void
+test_mc_ctrl_click (void)
+{
+    SuperFilesEditorMulticursor *mc;
+    GtkSourceView *view = mc_view ("abcdef\nabcdef\nabcdef\n", &mc);
+    GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkTextBuffer *buf = gtk_text_view_get_buffer (GTK_TEXT_VIEW (view));
+    GtkTextIter it;
+    GdkRectangle r;
+    int wx, wy;
+    GdkEvent *ev;
+
+    gtk_container_add (GTK_CONTAINER (window), GTK_WIDGET (view));
+    place (view, 0, 0);
+    gtk_widget_show_all (window);
+    for (int i = 0; i < 100; i++) {
+        spin ();
+        g_usleep (2000);
+    }
+    gtk_text_buffer_get_iter_at_line_offset (buf, &it, 1, 3);
+    gtk_text_view_get_iter_location (GTK_TEXT_VIEW (view), &it, &r);
+    gtk_text_view_buffer_to_window_coords (GTK_TEXT_VIEW (view), GTK_TEXT_WINDOW_TEXT, r.x, r.y + r.height / 2, &wx, &wy);
+
+    ev = gdk_event_new (GDK_BUTTON_PRESS);
+    ev->button.button = 1;
+    ev->button.x = wx;
+    ev->button.y = wy;
+    ev->button.state = GDK_CONTROL_MASK;
+    g_assert_true (super_files_editor_multicursor_handle_button (mc, &ev->button));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 2);
+    super_files_editor_multicursor_insert_text (mc, "!");
+    {
+        GtkTextIter s, e;
+        g_autofree char *t = NULL;
+
+        gtk_text_buffer_get_bounds (buf, &s, &e);
+        t = gtk_text_buffer_get_text (buf, &s, &e, FALSE);
+        g_assert_nonnull (strstr (t, "abc!def"));                                    /* clicked spot */
+        g_assert_nonnull (strstr (t, "!abcdef"));                                    /* primary caret was at the start */
+    }
+    ev->button.state = 0;                                                            /* plain click: one cursor again */
+    g_assert_false (super_files_editor_multicursor_handle_button (mc, &ev->button));
+    g_assert_cmpuint (super_files_editor_multicursor_get_n_cursors (mc), ==, 1);
+    gdk_event_free (ev);
+
+    gtk_widget_destroy (window);
+    g_object_unref (view);
+}
+
 /* a read-only view cannot be edited, but cursors can still be added */
 static void
 test_mc_read_only (void)
@@ -1041,6 +1177,10 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/mc-no-overlap-and-lines", test_mc_no_overlap_and_lines);
     g_test_add_func ("/editor-pane/mc-move", test_mc_move);
     g_test_add_func ("/editor-pane/mc-read-only", test_mc_read_only);
+    g_test_add_func ("/editor-pane/mc-vertical-shift", test_mc_vertical_and_shift);
+    g_test_add_func ("/editor-pane/mc-paste-lines", test_mc_paste_lines);
+    g_test_add_func ("/editor-pane/mc-view-gone", test_mc_view_gone);
+    g_test_add_func ("/editor-pane/mc-ctrl-click", test_mc_ctrl_click);
     g_test_add_func ("/editor-pane/minimap", test_minimap);
     g_test_add_func ("/editor-pane/tabs", test_tabs);
     g_test_add_func ("/editor-pane/close-tab-asks", test_close_tab_asks);
