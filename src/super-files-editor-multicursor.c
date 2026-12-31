@@ -755,8 +755,8 @@ view_draw_after_cb (GtkWidget *widget, cairo_t *cr, gpointer user_data)
             gtk_style_context_get_background_color (ctx, GTK_STATE_FLAG_SELECTED, &sel);
         }
     }
-    if (sel.alpha < 0.1) {
-        sel = fg;
+    if (sel.alpha < 0.1 || (sel.red == fg.red && sel.green == fg.green && sel.blue == fg.blue)) {
+        gdk_rgba_parse (&sel, "#3584e4");   /* no scheme/theme selection colour: the usual GTK blue */
     }
     sel.alpha = 0.7;
 
