@@ -1,25 +1,18 @@
 #!/bin/bash
 # E2E editor nhúng: chạy app thật (trong builder, cần bản build mới nhất trong _out/super_file/latest)
 # trên Xvfb riêng, điều khiển bằng xdotool từ host. Kiểm: Ctrl+Q/Ctrl+W khi chưa lưu phải hỏi, không mất chữ;
-# Ctrl+S lưu được. Cần: docker, Xvfb, xdotool, ảnh builder-linux:22.04.
+# Ctrl+S lưu; tìm/thay (Ctrl+F, Enter, Esc trả focus, Ctrl+H vào ô thay, Tab, Replace All).
+# Cần: docker, Xvfb, xdotool, ảnh builder-linux:22.04. E2E_BREAK=1 cố ý làm hỏng một assert (để thấy FAIL).
 set -u
 ROOT=/mnt/workspace/datphan/project
 TAR=$ROOT/_out/super_file/super-files-latest.tar.gz
-D=97; T=$(mktemp -d /tmp/sf-e2e.XXXXXX); mkdir -p "$T/root" "$T/data"; chmod 777 "$T/data"
-fail() { echo "FAIL: $*"; xwd -root -display :$D -silent 2>/dev/null | convert xwd:- /tmp/sf-e2e-fail.png 2>/dev/null || ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :$D -frames:v 1 /tmp/sf-e2e-fail.png; # --- tìm/thay (TL-22): Ctrl+F, Enter, Esc trả focus, Ctrl+H thay tất cả ---
-save() { xdotool key ctrl+s; sleep 2; }
-xdotool mousemove 900 400 click 1; sleep 0.5
-xdotool key ctrl+f; sleep 0.5; xdotool type "ZZ"; sleep 0.5; xdotool key Return; sleep 0.5; xdotool key Escape; sleep 0.5
-xdotool type "Y"; sleep 0.5; save      # Esc trả focus về editor; chữ gõ thay vùng đang chọn (ZZ)
-grep -q Y "$T/data/a.txt" && ! grep -q ZZ "$T/data/a.txt" || fail "Ctrl+F/Esc: Y chưa thay ZZ (focus không về editor?)"
-xdotool key ctrl+h; sleep 0.5; xdotool type "Y"; sleep 0.5
-xdotool mousemove 735 144 click 1; xdotool type "Q"; sleep 0.5          # ô thay
-xdotool mousemove 1037 144 click 1; sleep 1                              # Replace All
-save
-grep -q Q "$T/data/a.txt" && ! grep -q Y "$T/data/a.txt" || fail "Ctrl+H Replace All không thay Y bằng Q"
-xdotool key Escape; sleep 0.5; xdotool type "!"; save
-grep -q '!' "$T/data/a.txt" || fail "Esc từ ô thay không trả focus về editor"
-docker rm -f sf-e2e >/dev/null 2>&1; kill $XPID 2>/dev/null; exit 1; }
+D=${E2E_DISPLAY:-97}; T=$(mktemp -d /tmp/sf-e2e.XXXXXX); mkdir -p "$T/root" "$T/data"; chmod 777 "$T/data"
+cleanup() { docker rm -f sf-e2e >/dev/null 2>&1; kill ${XPID:-} 2>/dev/null; rm -rf "$T"; }
+fail() {
+  echo "FAIL: $*"
+  ffmpeg -loglevel error -y -f x11grab -video_size 1280x800 -i :$D -frames:v 1 /tmp/sf-e2e-fail.png 2>/dev/null
+  cleanup; exit 1
+}
 tar -xzf "$TAR" -C "$T/root" || fail "không giải nén $TAR"
 printf 'hello\n' > "$T/data/a.txt"; chmod 666 "$T/data/a.txt"
 Xvfb :$D -screen 0 1280x800x24 >/dev/null 2>&1 & XPID=$!; sleep 2
@@ -34,17 +27,44 @@ for i in $(seq 40); do W=$(xdotool search --onlyvisible --class super-files 2>/d
 [ -n "${W:-}" ] || fail "cửa sổ super-files không lên"
 sleep 3; xdotool windowsize $W 1100 650 windowmove $W 0 0; xdotool windowfocus $W; sleep 1
 alive() { docker exec sf-e2e pgrep -x super-files >/dev/null; }
+save() { xdotool key ctrl+s; sleep 2; }
+has() { grep -q -- "$1" "$T/data/a.txt"; }
+
+# --- đóng khi chưa lưu ---
 xdotool mousemove 230 110 click 1; sleep 1; xdotool key F4; sleep 2
 xdotool mousemove 900 300 click 1; xdotool type "ZZ"; sleep 1
 for k in ctrl+q ctrl+w; do
   xdotool key $k; sleep 2
   alive || fail "$k thoát không hỏi khi chưa lưu"
-  grep -q ZZ "$T/data/a.txt" && fail "$k đã ghi file"
+  has ZZ && fail "$k đã ghi file"
   Dlg=$(xdotool search --onlyvisible --class super-files | grep -v "^$W$" | tail -1)   # hộp hỏi: Huỷ giữ nguyên
   [ -n "$Dlg" ] && { xdotool windowfocus $Dlg; sleep 0.5; xdotool key Escape; sleep 1; }
   xdotool windowfocus $W; sleep 0.5
 done
-xdotool mousemove 900 300 click 1; sleep 0.5; xdotool key ctrl+s; sleep 2
-grep -q ZZ "$T/data/a.txt" || fail "Ctrl+S không lưu"
-docker rm -f sf-e2e >/dev/null 2>&1; kill $XPID 2>/dev/null; rm -rf "$T"
+xdotool mousemove 900 300 click 1; sleep 0.5; save
+has ZZ || fail "Ctrl+S không lưu"
+
+# --- tìm: Ctrl+F, Enter chọn ZZ, Esc đóng thanh và trả focus (gõ Y thay vùng chọn) ---
+xdotool mousemove 900 400 click 1; sleep 0.5
+xdotool key ctrl+f; sleep 0.5; xdotool type "ZZ"; sleep 0.5; xdotool key Return; sleep 0.5; xdotool key Escape; sleep 0.5
+xdotool type "Y"; sleep 0.5; save
+has Y && ! has ZZ || fail "Ctrl+F/Esc: Y chưa thay ZZ (Esc không trả focus về editor?)"
+
+# --- thay: Ctrl+H vào thẳng ô Replace; shift+Tab về Find; Tab Tab Tab tới Replace All ---
+xdotool key ctrl+h; sleep 0.5; xdotool type "Q"; sleep 0.3          # focus phải ở ô Replace
+xdotool key shift+Tab; sleep 0.3; xdotool type "Y"; sleep 0.5       # Find (Tab từ Replace lùi về Find)
+xdotool key Tab; sleep 0.2; xdotool key Tab; sleep 0.2; xdotool key Tab; sleep 0.2   # Replace -> nút Replace -> Replace All
+xdotool key Return; sleep 1
+xdotool key ctrl+s; sleep 2
+if [ "${E2E_BREAK:-0}" = 1 ]; then has NOPE || fail "E2E_BREAK: assert cố ý hỏng (chứng minh khối tìm/thay có chạy)"; fi
+has Q && ! has Y || fail "Ctrl+H/Tab/Replace All: không thay Y bằng Q"
+# Esc (focus đang ở nút Replace All) đóng thanh, gõ tiếp vào editor
+xdotool key Escape; sleep 0.5; xdotool type "!"; save
+has '!' || fail "Esc từ thanh tìm/thay không trả focus về editor"
+# Esc khi focus trong editor mà thanh đang mở: đóng thanh (chữ gõ sau đó vào editor)
+xdotool key ctrl+f; sleep 0.5; xdotool mousemove 900 450 click 1; sleep 0.3; xdotool key Escape; sleep 0.5
+xdotool type "#"; save
+has '#' || fail "Esc trong editor khi thanh mở không đóng thanh / mất focus"
+
+cleanup
 echo "OK e2e-editor"

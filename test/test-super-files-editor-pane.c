@@ -329,6 +329,98 @@ test_replace (void)
     g_unlink (path);
 }
 
+/* regex that matches (positive case), and "Replaced N" after Replace All */
+static void
+test_regex_and_replace_message (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *pane = open_temp ("foo Foo foobar\nfoo\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (super_files_editor_pane_get_search (p));
+    GtkSourceSearchSettings *settings = super_files_editor_search_get_settings (search);
+
+    gtk_source_search_settings_set_regex_enabled (settings, TRUE);
+    super_files_editor_search_set_text (search, "\\bfoo\\b");
+    wait_count (search, 3);                 /* foo, Foo, foo (not foobar) */
+    g_assert_null (gtk_source_search_context_get_regex_error (super_files_editor_search_get_context (search)));
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "1/3");
+
+    super_files_editor_search_set_text (search, "fo+");
+    wait_count (search, 4);
+    super_files_editor_search_set_replacement (search, "x");
+    super_files_editor_search_replace_all (search);
+    g_assert_cmpstr (super_files_editor_search_get_status (search), ==, "Replaced 4 matches");
+
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
+/* Deliver a key press to a widget directly (XTEST needs a focused X window, which Xvfb has none of) */
+static gboolean
+send_key (GtkWidget *widget, guint keyval)
+{
+    GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
+    GdkSeat *seat = gdk_display_get_default_seat (gdk_display_get_default ());
+    gboolean handled;
+
+    event->key.window = g_object_ref (gtk_widget_get_window (widget));
+    event->key.send_event = TRUE;
+    event->key.time = GDK_CURRENT_TIME;
+    event->key.state = 0;
+    event->key.keyval = keyval;
+    gdk_event_set_device (event, gdk_seat_get_keyboard (seat));
+    handled = gtk_widget_event (widget, event);
+    gdk_event_free (event);
+    return handled;
+}
+
+static GtkWidget *
+focus_of (GtkWidget *window)
+{
+    return gtk_window_get_focus (GTK_WINDOW (window));
+}
+
+/* Ctrl+H focuses Replace, Tab order Find -> Replace, Esc closes the bar and gives focus back */
+static void
+test_search_keys (void)
+{
+    g_autofree char *path = NULL;
+    GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+    GtkWidget *pane = open_temp ("one two\n", &path);
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+    SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (super_files_editor_pane_get_search (p));
+
+    gtk_container_add (GTK_CONTAINER (window), pane);
+    gtk_widget_show (pane);
+    gtk_window_present (GTK_WINDOW (window));
+    for (int i = 0; i < 200 && !gtk_widget_get_mapped (focus_of (window) ? focus_of (window) : pane); i++) {
+        spin ();
+        g_usleep (2000);
+    }
+
+    super_files_editor_search_show (search, TRUE);
+    spin ();
+    g_assert_true (GTK_IS_ENTRY (focus_of (window)));
+    g_assert_cmpstr (gtk_entry_get_placeholder_text (GTK_ENTRY (focus_of (window))), ==, "Replace with");
+
+    g_assert_true (send_key (focus_of (window), GDK_KEY_Escape));
+    spin ();
+    g_assert_false (gtk_widget_get_visible (GTK_WIDGET (search)));
+    g_assert_true (GTK_SOURCE_IS_VIEW (focus_of (window)));
+
+    /* Esc with the focus in the editor while the bar is open also closes it */
+    super_files_editor_search_show (search, FALSE);
+    spin ();
+    super_files_editor_pane_focus_editor (p);
+    g_assert_true (send_key (focus_of (window), GDK_KEY_Escape));
+    spin ();
+    g_assert_false (gtk_widget_get_visible (GTK_WIDGET (search)));
+
+    gtk_widget_destroy (window);
+    g_object_unref (pane);
+    g_unlink (path);
+}
+
 /* read-only documents cannot be replaced into */
 static void
 test_replace_read_only (void)
@@ -417,5 +509,7 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/search", test_search);
     g_test_add_func ("/editor-pane/replace", test_replace);
     g_test_add_func ("/editor-pane/replace-read-only", test_replace_read_only);
+    g_test_add_func ("/editor-pane/regex-and-replace-message", test_regex_and_replace_message);
+    g_test_add_func ("/editor-pane/search-keys", test_search_keys);
     return g_test_run ();
 }

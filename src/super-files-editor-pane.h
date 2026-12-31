@@ -49,6 +49,7 @@ gboolean   super_files_editor_pane_get_modified   (SuperFilesEditorPane *pane);
 gboolean   super_files_editor_pane_is_busy        (SuperFilesEditorPane *pane);
 GFile     *super_files_editor_pane_get_location   (SuperFilesEditorPane *pane);
 GtkTextBuffer *super_files_editor_pane_get_buffer (SuperFilesEditorPane *pane);
+void       super_files_editor_pane_focus_editor   (SuperFilesEditorPane *pane);
 GtkWidget *super_files_editor_pane_get_search   (SuperFilesEditorPane *pane);   /* SuperFilesEditorSearch */
 
 /* If modified, asks Save / Discard / Cancel. TRUE when it is fine to

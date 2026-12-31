@@ -592,6 +592,12 @@ super_files_editor_pane_get_modified (SuperFilesEditorPane *pane)
     return gtk_text_buffer_get_modified (GTK_TEXT_BUFFER (pane->buffer));
 }
 
+void
+super_files_editor_pane_focus_editor (SuperFilesEditorPane *pane)
+{
+    gtk_widget_grab_focus (pane->source_view);
+}
+
 GtkWidget *
 super_files_editor_pane_get_search (SuperFilesEditorPane *pane)
 {
@@ -645,6 +651,11 @@ view_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
     if ((event->state & gtk_accelerator_get_default_mod_mask ()) == GDK_CONTROL_MASK &&
         (event->keyval == GDK_KEY_s || event->keyval == GDK_KEY_S)) {
         super_files_editor_pane_save (pane);
+        return TRUE;
+    }
+    if (event->keyval == GDK_KEY_Escape && gtk_widget_get_visible (pane->search) &&
+        (event->state & gtk_accelerator_get_default_mod_mask ()) == 0) {
+        super_files_editor_search_close (SUPER_FILES_EDITOR_SEARCH (pane->search));
         return TRUE;
     }
     if (pane->location != NULL && !pane->loading) {
@@ -757,6 +768,8 @@ super_files_editor_pane_init (SuperFilesEditorPane *pane)
     pane->search = super_files_editor_search_new ();
     super_files_editor_search_set_view (SUPER_FILES_EDITOR_SEARCH (pane->search), GTK_SOURCE_VIEW (pane->source_view));
     gtk_box_pack_start (GTK_BOX (pane), pane->search, FALSE, FALSE, 2);
+    /* Ctrl+S / Ctrl+F / F3 also work while the focus is on the bar's widgets */
+    g_signal_connect_after (pane->search, "key-press-event", G_CALLBACK (view_key_press_cb), pane);
 
     pane->scrolled = gtk_scrolled_window_new (NULL, NULL);
     gtk_container_add (GTK_CONTAINER (pane->scrolled), pane->source_view);

@@ -25,6 +25,7 @@ struct _SuperFilesEditorSearch {
     gulong count_id, error_id, mark_id;
     gboolean read_only;
     gboolean replace_mode;
+    guint flash_id;      /* "Replaced N" message timer */
 };
 
 G_DEFINE_TYPE (SuperFilesEditorSearch, super_files_editor_search, GTK_TYPE_BOX)
@@ -47,7 +48,7 @@ update_status (SuperFilesEditorSearch *search)
     g_autofree char *text = NULL;
     GError *error = NULL;
 
-    if (search->context == NULL) {
+    if (search->context == NULL || search->flash_id != 0) {
         return;
     }
     error = gtk_source_search_context_get_regex_error (search->context);
@@ -83,7 +84,7 @@ update_status (SuperFilesEditorSearch *search)
             if (pos > 0) {
                 text = g_strdup_printf ("%d/%d", pos, total);
             } else {
-                text = g_strdup_printf (_("%d results"), total);
+                text = g_strdup_printf (ngettext ("%d result", "%d results", total), total);
             }
             gtk_style_context_remove_class (ctx, "error");
         }
@@ -160,6 +161,7 @@ search_entry_changed_cb (GtkEditable *entry, gpointer user_data)
     SuperFilesEditorSearch *search = user_data;
     const char *text = gtk_entry_get_text (GTK_ENTRY (entry));
 
+    g_clear_handle_id (&search->flash_id, g_source_remove);
     gtk_source_search_settings_set_search_text (search->settings, *text != '\0' ? text : NULL);
     jump (search, TRUE, TRUE);   /* incremental: nearest match from the cursor */
     update_status (search);
@@ -197,6 +199,10 @@ bar_key_press_cb (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
     case GDK_KEY_Return:
     case GDK_KEY_KP_Enter:
     case GDK_KEY_ISO_Enter:
+        /* a focused button (Replace / Replace All) activates itself */
+        if (GTK_IS_WINDOW (toplevel) && GTK_IS_BUTTON (gtk_window_get_focus (GTK_WINDOW (toplevel)))) {
+            return FALSE;
+        }
         if (in_replace) {
             super_files_editor_search_replace_one (search);
         } else if (shift) {
@@ -267,7 +273,10 @@ super_files_editor_search_set_view (SuperFilesEditorSearch *search, GtkSourceVie
 static void
 apply_replace_visibility (SuperFilesEditorSearch *search)
 {
-    gtk_widget_set_visible (search->replace_row, search->replace_mode && !search->read_only);
+    gtk_widget_set_visible (search->replace_row, search->replace_mode);
+    gtk_widget_set_sensitive (search->replace_row, !search->read_only);
+    gtk_widget_set_tooltip_text (search->replace_row,
+                                 search->read_only ? _("This file is read only, nothing can be replaced.") : NULL);
 }
 
 void
@@ -299,8 +308,13 @@ super_files_editor_search_show (SuperFilesEditorSearch *search, gboolean with_re
             gtk_entry_set_text (GTK_ENTRY (search->search_entry), sel);
         }
     }
-    gtk_widget_grab_focus (search->search_entry);
-    gtk_editable_select_region (GTK_EDITABLE (search->search_entry), 0, -1);
+    if (with_replace && !search->read_only) {
+        gtk_widget_grab_focus (search->replace_entry);
+        gtk_editable_select_region (GTK_EDITABLE (search->replace_entry), 0, -1);
+    } else {
+        gtk_widget_grab_focus (search->search_entry);
+        gtk_editable_select_region (GTK_EDITABLE (search->search_entry), 0, -1);
+    }
     update_status (search);
 }
 
@@ -366,6 +380,16 @@ super_files_editor_search_replace_one (SuperFilesEditorSearch *search)
     update_status (search);
 }
 
+static gboolean
+flash_done_cb (gpointer user_data)
+{
+    SuperFilesEditorSearch *search = user_data;
+
+    search->flash_id = 0;
+    update_status (search);
+    return G_SOURCE_REMOVE;
+}
+
 void
 super_files_editor_search_replace_all (SuperFilesEditorSearch *search)
 {
@@ -375,6 +399,8 @@ super_files_editor_search_replace_all (SuperFilesEditorSearch *search)
     if (search->read_only || search->context == NULL) {
         return;
     }
+    int before = gtk_source_search_context_get_occurrences_count (search->context);
+
     /* replace_all runs as a single user action: one undo step */
     gtk_source_search_context_replace_all (search->context, rep, -1, &error);
     if (error != NULL) {
@@ -382,7 +408,16 @@ super_files_editor_search_replace_all (SuperFilesEditorSearch *search)
         g_error_free (error);
         return;
     }
-    update_status (search);
+    if (before > 0) {
+        g_autofree char *msg = g_strdup_printf (ngettext ("Replaced %d match", "Replaced %d matches", before), before);
+
+        gtk_style_context_remove_class (gtk_widget_get_style_context (search->search_entry), "error");
+        gtk_label_set_text (GTK_LABEL (search->status_label), msg);
+        g_clear_handle_id (&search->flash_id, g_source_remove);
+        search->flash_id = g_timeout_add_seconds (3, flash_done_cb, search);
+    } else {
+        update_status (search);
+    }
 }
 
 static void
@@ -401,6 +436,7 @@ super_files_editor_search_dispose (GObject *object)
 {
     SuperFilesEditorSearch *search = SUPER_FILES_EDITOR_SEARCH (object);
 
+    g_clear_handle_id (&search->flash_id, g_source_remove);
     disconnect_buffer (search);
     search->context = NULL;
     search->buffer = NULL;
@@ -420,6 +456,8 @@ tool_button (const char *icon, const char *tip, GCallback cb, gpointer data)
     GtkWidget *b = gtk_button_new_from_icon_name (icon, GTK_ICON_SIZE_MENU);
 
     gtk_button_set_relief (GTK_BUTTON (b), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click (b, FALSE);   /* Ctrl+A / Ctrl+Z keep going to the editor */
+    gtk_widget_set_can_focus (b, FALSE);        /* Tab goes Find -> Replace */
     gtk_widget_set_tooltip_text (b, tip);
     g_signal_connect (b, "clicked", cb, data);
     return b;
@@ -431,6 +469,8 @@ option_check (SuperFilesEditorSearch *search, const char *label, const char *tip
     GtkWidget *c = gtk_toggle_button_new_with_label (label);
 
     gtk_button_set_relief (GTK_BUTTON (c), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click (c, FALSE);
+    gtk_widget_set_can_focus (c, FALSE);
     gtk_widget_set_tooltip_text (c, tip);
     g_signal_connect (c, "toggled", G_CALLBACK (option_toggled_cb), search);
     return c;
@@ -439,7 +479,8 @@ option_check (SuperFilesEditorSearch *search, const char *label, const char *tip
 static void
 super_files_editor_search_init (SuperFilesEditorSearch *search)
 {
-    GtkWidget *row;
+    GtkWidget *row, *right_find, *right_repl, *done;
+    GtkSizeGroup *group;
 
     gtk_orientable_set_orientation (GTK_ORIENTABLE (search), GTK_ORIENTATION_VERTICAL);
     gtk_box_set_spacing (GTK_BOX (search), 2);
@@ -454,6 +495,9 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     gtk_source_search_settings_set_wrap_around (search->settings, TRUE);
     gtk_source_search_settings_set_case_sensitive (search->settings, FALSE);
 
+    /* Find and Replace entries get the same width: their right-hand parts share a size group */
+    group = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+
     row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
     search->search_entry = gtk_search_entry_new ();
     gtk_widget_set_hexpand (search->search_entry, TRUE);
@@ -461,21 +505,32 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     g_signal_connect (search->search_entry, "changed", G_CALLBACK (search_entry_changed_cb), search);
     g_signal_connect (search->search_entry, "key-press-event", G_CALLBACK (bar_key_press_cb), search);
     gtk_box_pack_start (GTK_BOX (row), search->search_entry, TRUE, TRUE, 0);
+
+    right_find = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_size_group_add_widget (group, right_find);
     search->status_label = gtk_label_new ("");
-    gtk_widget_set_size_request (search->status_label, 64, -1);
-    gtk_box_pack_start (GTK_BOX (row), search->status_label, FALSE, FALSE, 4);
-    gtk_box_pack_start (GTK_BOX (row), tool_button ("go-up-symbolic", _("Previous match (Shift+Enter)"),
-                                                    G_CALLBACK (prev_clicked_cb), search), FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (row), tool_button ("go-down-symbolic", _("Next match (Enter)"),
-                                                    G_CALLBACK (next_clicked_cb), search), FALSE, FALSE, 0);
+    gtk_label_set_width_chars (GTK_LABEL (search->status_label), 18);
+    gtk_label_set_max_width_chars (GTK_LABEL (search->status_label), 18);
+    gtk_label_set_ellipsize (GTK_LABEL (search->status_label), PANGO_ELLIPSIZE_END);
+    gtk_box_pack_start (GTK_BOX (right_find), search->status_label, FALSE, FALSE, 4);
+    gtk_box_pack_start (GTK_BOX (right_find), tool_button ("go-up-symbolic", _("Previous match (Shift+Enter)"),
+                                                           G_CALLBACK (prev_clicked_cb), search), FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (right_find), tool_button ("go-down-symbolic", _("Next match (Enter)"),
+                                                           G_CALLBACK (next_clicked_cb), search), FALSE, FALSE, 0);
     search->case_check = option_check (search, "Aa", _("Match case"));
     search->word_check = option_check (search, "\\b", _("Whole word"));
     search->regex_check = option_check (search, ".*", _("Regular expression"));
-    gtk_box_pack_start (GTK_BOX (row), search->case_check, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (row), search->word_check, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (row), search->regex_check, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (row), tool_button ("window-close-symbolic", _("Close (Esc)"),
-                                                    G_CALLBACK (close_clicked_cb), search), FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (right_find), search->case_check, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (right_find), search->word_check, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (right_find), search->regex_check, FALSE, FALSE, 0);
+    done = gtk_button_new_with_label (_("Done"));
+    gtk_button_set_relief (GTK_BUTTON (done), GTK_RELIEF_NONE);
+    gtk_widget_set_focus_on_click (done, FALSE);
+    gtk_widget_set_can_focus (done, FALSE);
+    gtk_widget_set_tooltip_text (done, _("Close the find bar (Esc)"));
+    g_signal_connect (done, "clicked", G_CALLBACK (close_clicked_cb), search);
+    gtk_box_pack_start (GTK_BOX (right_find), done, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (row), right_find, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (search), row, FALSE, FALSE, 0);
 
     search->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
@@ -484,12 +539,18 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     gtk_entry_set_placeholder_text (GTK_ENTRY (search->replace_entry), _("Replace with"));
     g_signal_connect (search->replace_entry, "key-press-event", G_CALLBACK (bar_key_press_cb), search);
     gtk_box_pack_start (GTK_BOX (search->replace_row), search->replace_entry, TRUE, TRUE, 0);
+    right_repl = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
+    gtk_size_group_add_widget (group, right_repl);
+    g_object_unref (group);
     search->replace_button = gtk_button_new_with_label (_("Replace"));
+    gtk_widget_set_focus_on_click (search->replace_button, FALSE);
     g_signal_connect (search->replace_button, "clicked", G_CALLBACK (replace_clicked_cb), search);
     search->replace_all_button = gtk_button_new_with_label (_("Replace All"));
+    gtk_widget_set_focus_on_click (search->replace_all_button, FALSE);
     g_signal_connect (search->replace_all_button, "clicked", G_CALLBACK (replace_all_clicked_cb), search);
-    gtk_box_pack_start (GTK_BOX (search->replace_row), search->replace_button, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (search->replace_row), search->replace_all_button, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (right_repl), search->replace_button, TRUE, TRUE, 0);
+    gtk_box_pack_start (GTK_BOX (right_repl), search->replace_all_button, TRUE, TRUE, 0);
+    gtk_box_pack_start (GTK_BOX (search->replace_row), right_repl, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (search), search->replace_row, FALSE, FALSE, 0);
 
     gtk_widget_show_all (row);

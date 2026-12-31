@@ -1,7 +1,7 @@
 /* super-files-editor-search.h - find / replace bar for the embedded editor
  *
- * One search context per GtkSourceBuffer (set_buffer), so a future tab bar
- * only has to call set_buffer when the tab changes; the options (case,
+ * One search context per GtkSourceBuffer (kept on the buffer), so a future tab
+ * bar only has to call set_view when the tab changes; the options (case,
  * regex, whole word) are shared through one GtkSourceSearchSettings.
  */
 

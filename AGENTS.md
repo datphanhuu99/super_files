@@ -28,9 +28,15 @@ Cài bản build, chạy `super-files` trên Cinnamon/X11. Chụp: `import -wind
 ## Lệch chuẩn
 Fork Nemo: giữ style/tên upstream; chỉ áp chuẩn cho phần thêm (SSH terminal, đổi tên super-files). Remote: `dat`, `forgejo`.
 
-## Test editor nhúng (TL-21)
-Cần `_docker/build.sh super_file` trước (verify.sh build rồi mới chạy). Test C + e2e xdotool, Xvfb riêng :96/:97 trong script:
+## Test editor nhúng (TL-21/22)
+Cần `_docker/build.sh super_file` trước (verify.sh build rồi mới chạy). Test C trong builder với Xvfb riêng :96:
 ```
-test/run-editor-tests.sh
+test/run-editor-tests.sh unit
 ```
-Chạy riêng test C: `DISPLAY=:99 /work/super_file/build/test/test-super-files-editor-pane` (trong builder, mount source đúng đường dẫn thật + `-v build-work:/work`).
+Chạy riêng: `DISPLAY=:99 /work/super_file/build/test/test-super-files-editor-pane` (trong builder, mount source đúng đường dẫn thật + `-v build-work:/work`).
+
+## E2E editor nhúng
+App thật trên Xvfb riêng :97, xdotool: đóng khi chưa lưu (Ctrl+Q/W), Ctrl+S, Ctrl+F/Ctrl+H/Tab/Replace All/Esc. `E2E_BREAK=1` cố ý làm hỏng một assert.
+```
+test/e2e-editor.sh
+```
