@@ -92,6 +92,15 @@ xdotool key ctrl+shift+Tab; sleep 0.5; xdotool key ctrl+w; sleep 1            # 
 alive || fail "đóng tab a làm thoát app"
 xdotool key ctrl+w; sleep 1                                                   # tab b cuối: đóng, ẩn khung
 alive || fail "đóng tab cuối làm thoát app"
+# Ctrl+W khi focus ở danh sách file (ngoài editor) mà editor còn chữ chưa lưu: không được đóng cửa sổ im lặng
+xdotool mousemove 230 110 click 1; sleep 1; xdotool key F4; sleep 2
+xdotool mousemove 900 400 click 1; xdotool type "W"; sleep 0.5
+xdotool mousemove 230 110 click 1; sleep 0.5                                   # focus về danh sách file
+xdotool key ctrl+w; sleep 2
+alive || fail "Ctrl+W ngoài editor đóng cửa sổ khi editor còn chữ chưa lưu"
+dismiss
+xdotool mousemove 900 400 click 1; sleep 0.3; save
+xdotool key ctrl+w; sleep 1                                                    # đóng tab cuối (sạch): ẩn khung
 xdotool mousemove 230 110 click 1; sleep 1; xdotool key F4; sleep 2           # khung hiện lại
 xdotool mousemove 900 400 click 1; xdotool type "Z"; sleep 0.5; save
 has Z || fail "sau khi đóng hết tab, F4 không mở lại được khung"

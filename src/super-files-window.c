@@ -827,6 +827,8 @@ super_files_window_constructed (GObject *self)
                           G_CALLBACK (editor_paned_button_cb), window);
         g_signal_connect (window->details->editor_paned, "button-release-event",
                           G_CALLBACK (editor_paned_button_cb), window);
+        g_signal_connect_swapped (window->details->editor_pane, "message",
+                                  G_CALLBACK (super_files_window_flash_status), window);
         g_signal_connect (window->details->editor_pane, "saved",
                           G_CALLBACK (editor_saved_cb), window);
         g_signal_connect_swapped (window->details->editor_pane, "close-request",
@@ -1121,6 +1123,12 @@ super_files_window_save_geometry (SuperFilesWindow *window)
 void
 super_files_window_close (SuperFilesWindow *window)
 {
+	/* Every way of closing a window ends here (X button, Ctrl+W on the last tab, "close behind"
+	 * when opening in a new window, closing the last split pane...): never throw away unsaved
+	 * text of the embedded editor, ask first and stay open when the user cancels. */
+	if (!super_files_window_close_editor (window)) {
+		return;
+	}
 	SUPER_FILES_WINDOW_CLASS (G_OBJECT_GET_CLASS (window))->close (window);
 }
 

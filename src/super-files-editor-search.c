@@ -258,10 +258,18 @@ disconnect_buffer (SuperFilesEditorSearch *search)
 void
 super_files_editor_search_set_view (SuperFilesEditorSearch *search, GtkSourceView *view)
 {
-    GtkSourceBuffer *buffer = GTK_SOURCE_BUFFER (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
+    GtkSourceBuffer *buffer;
     GtkSourceSearchContext *ctx;
 
     disconnect_buffer (search);
+    if (view == NULL) {          /* last tab closed: let go of the document */
+        search->view = NULL;
+        search->buffer = NULL;
+        search->context = NULL;
+        gtk_widget_hide (GTK_WIDGET (search));
+        return;
+    }
+    buffer = GTK_SOURCE_BUFFER (gtk_text_view_get_buffer (GTK_TEXT_VIEW (view)));
     search->view = view;
     search->buffer = buffer;
 
@@ -496,7 +504,7 @@ option_check (SuperFilesEditorSearch *search, const char *label, const char *tip
 static void
 super_files_editor_search_init (SuperFilesEditorSearch *search)
 {
-    GtkWidget *row, *right_find, *right_repl, *done;
+    GtkWidget *row, *opts, *right_find, *right_repl, *done;
     GtkSizeGroup *group;
 
     gtk_orientable_set_orientation (GTK_ORIENTABLE (search), GTK_ORIENTATION_VERTICAL);
@@ -519,6 +527,7 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     search->search_entry = gtk_search_entry_new ();
     gtk_widget_set_hexpand (search->search_entry, TRUE);
     gtk_entry_set_placeholder_text (GTK_ENTRY (search->search_entry), _("Find"));
+    gtk_entry_set_width_chars (GTK_ENTRY (search->search_entry), 4);
     g_signal_connect (search->search_entry, "changed", G_CALLBACK (search_entry_changed_cb), search);
     g_signal_connect (search->search_entry, "key-press-event", G_CALLBACK (bar_key_press_cb), search);
     gtk_box_pack_start (GTK_BOX (row), search->search_entry, TRUE, TRUE, 0);
@@ -526,7 +535,7 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     right_find = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_size_group_add_widget (group, right_find);
     search->status_label = gtk_label_new ("");
-    gtk_label_set_width_chars (GTK_LABEL (search->status_label), 18);
+    gtk_label_set_width_chars (GTK_LABEL (search->status_label), 12);   /* small: the bar must not widen the pane */
     gtk_label_set_max_width_chars (GTK_LABEL (search->status_label), 18);
     gtk_label_set_ellipsize (GTK_LABEL (search->status_label), PANGO_ELLIPSIZE_END);
     gtk_box_pack_start (GTK_BOX (right_find), search->status_label, FALSE, FALSE, 4);
@@ -537,9 +546,11 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     search->case_check = option_check (search, "Aa", _("Match case"));
     search->word_check = option_check (search, "\\b", _("Whole word"));
     search->regex_check = option_check (search, ".*", _("Regular expression"));
-    gtk_box_pack_start (GTK_BOX (right_find), search->case_check, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (right_find), search->word_check, FALSE, FALSE, 0);
-    gtk_box_pack_start (GTK_BOX (right_find), search->regex_check, FALSE, FALSE, 0);
+    /* the options go on their own row so the bar stays narrow (it must not widen the pane) */
+    opts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_pack_start (GTK_BOX (opts), search->case_check, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (opts), search->word_check, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (opts), search->regex_check, FALSE, FALSE, 0);
     done = gtk_button_new_with_label (_("Done"));
     gtk_button_set_relief (GTK_BUTTON (done), GTK_RELIEF_NONE);
     gtk_widget_set_focus_on_click (done, FALSE);
@@ -549,11 +560,13 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     gtk_box_pack_start (GTK_BOX (right_find), done, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (row), right_find, FALSE, FALSE, 0);
     gtk_box_pack_start (GTK_BOX (search), row, FALSE, FALSE, 0);
+    gtk_box_pack_start (GTK_BOX (search), opts, FALSE, FALSE, 0);
 
     search->replace_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
     search->replace_entry = gtk_entry_new ();
     gtk_widget_set_hexpand (search->replace_entry, TRUE);
     gtk_entry_set_placeholder_text (GTK_ENTRY (search->replace_entry), _("Replace with"));
+    gtk_entry_set_width_chars (GTK_ENTRY (search->replace_entry), 4);
     g_signal_connect (search->replace_entry, "key-press-event", G_CALLBACK (bar_key_press_cb), search);
     gtk_box_pack_start (GTK_BOX (search->replace_row), search->replace_entry, TRUE, TRUE, 0);
     right_repl = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
@@ -571,6 +584,7 @@ super_files_editor_search_init (SuperFilesEditorSearch *search)
     gtk_box_pack_start (GTK_BOX (search), search->replace_row, FALSE, FALSE, 0);
 
     gtk_widget_show_all (row);
+    gtk_widget_show_all (opts);
     gtk_widget_show_all (search->replace_row);
     gtk_widget_hide (search->replace_row);
 }

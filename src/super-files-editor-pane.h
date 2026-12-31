@@ -71,6 +71,7 @@ gboolean   super_files_editor_pane_confirm_close_all (SuperFilesEditorPane *pane
 /* Drop all tabs (call after confirm_close_all returned TRUE) */
 void       super_files_editor_pane_close_all      (SuperFilesEditorPane *pane);
 
-/* Signals: "close-request" (close button / last tab closed), "saved" (after a successful save). */
+/* Signals: "close-request" (close button / last tab closed), "saved" (after a successful save),
+ * "message" (string: a file was refused, the window shows it in the status bar). */
 
 #endif /* SUPER_FILES_EDITOR_PANE_H */

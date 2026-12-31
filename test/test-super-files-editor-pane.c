@@ -654,6 +654,76 @@ test_close_all_lists (void)
     g_object_unref (pane);
 }
 
+/* the question names tabs the same way the tabs are named: same name in two folders is told apart */
+static void
+test_prompt_unique_names (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autofree char *sub = g_build_filename (dir, "sub", NULL);
+    g_autoptr(GFile) a = NULL;
+    g_autoptr(GFile) a2 = NULL;
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    g_mkdir (sub, 0700);
+    a = temp_file (dir, "same.txt", "1\n");
+    a2 = temp_file (sub, "same.txt", "2\n");
+    super_files_editor_pane_set_prompt_func (p, list_prompt, NULL);
+    super_files_editor_pane_open (p, a);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_open (p, a2);
+    wait_tab_loaded (p, 1);
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 0), "x", -1);
+    gtk_text_buffer_insert_at_cursor (super_files_editor_pane_get_tab_buffer (p, 1), "y", -1);
+
+    prompts = 0;
+    next_choice = SUPER_FILES_EDITOR_CHOICE_CANCEL;
+    g_assert_false (super_files_editor_pane_confirm_close_all (p));
+    g_assert_cmpint (prompts, ==, 1);
+    g_assert_nonnull (strstr (last_names, "same.txt (sftabs"));
+    g_assert_nonnull (strstr (last_names, "same.txt (sub)"));
+
+    super_files_editor_pane_close_all (p);
+    g_object_unref (pane);
+}
+
+static char *last_message;
+
+static void
+message_cb (SuperFilesEditorPane *pane, const char *msg, gpointer data)
+{
+    g_free (last_message);
+    last_message = g_strdup (msg);
+}
+
+/* a refused file leaves no tab; the reason is sent as a message (status bar) */
+static void
+test_refused_no_tab (void)
+{
+    g_autofree char *dir = tmpdir_make ();
+    g_autoptr(GFile) bin = temp_file (dir, "x.bin", "ab");
+    g_autoptr(GFile) ok = temp_file (dir, "ok.txt", "fine\n");
+    g_autofree char *binpath = g_build_filename (dir, "x.bin", NULL);
+    GtkWidget *pane = g_object_ref_sink (super_files_editor_pane_new ());
+    SuperFilesEditorPane *p = SUPER_FILES_EDITOR_PANE (pane);
+
+    g_file_set_contents (binpath, "ab\0cd\0\1\2", 8, NULL);
+    g_signal_connect (p, "message", G_CALLBACK (message_cb), NULL);
+    super_files_editor_pane_open (p, ok);
+    wait_tab_loaded (p, 0);
+    super_files_editor_pane_open (p, bin);
+    for (int i = 0; i < 300 && last_message == NULL; i++) {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (2000);
+    }
+    g_assert_nonnull (last_message);
+    g_assert_nonnull (strstr (last_message, "x.bin"));
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (p), ==, 1);   /* only ok.txt */
+    g_free (last_message);
+    last_message = NULL;
+    g_object_unref (pane);
+}
+
 static void
 test_refuse_latin1 (void)
 {
@@ -670,7 +740,7 @@ test_refuse_latin1 (void)
         spin ();
         g_usleep (2000);
     }
-    g_assert_cmpint (gtk_text_buffer_get_char_count (super_files_editor_pane_get_buffer (SUPER_FILES_EDITOR_PANE (pane))), ==, 0);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (SUPER_FILES_EDITOR_PANE (pane)), ==, 0);
     g_object_unref (pane);
     g_unlink (path);
 }
@@ -693,7 +763,7 @@ test_refuse_binary (void)
         spin ();
         g_usleep (2000);
     }
-    g_assert_cmpint (gtk_text_buffer_get_char_count (super_files_editor_pane_get_buffer (SUPER_FILES_EDITOR_PANE (pane))), ==, 0);
+    g_assert_cmpint (super_files_editor_pane_get_n_tabs (SUPER_FILES_EDITOR_PANE (pane)), ==, 0);   /* no dead tab */
     g_assert_null (super_files_editor_pane_get_location (SUPER_FILES_EDITOR_PANE (pane)));
 
     g_object_unref (pane);
@@ -714,6 +784,8 @@ main (int argc, char **argv)
     g_test_add_func ("/editor-pane/tabs", test_tabs);
     g_test_add_func ("/editor-pane/close-tab-asks", test_close_tab_asks);
     g_test_add_func ("/editor-pane/close-all-lists", test_close_all_lists);
+    g_test_add_func ("/editor-pane/prompt-unique-names", test_prompt_unique_names);
+    g_test_add_func ("/editor-pane/refused-no-tab", test_refused_no_tab);
     g_test_add_func ("/editor-pane/modified-during-save", test_modified_during_save);
     g_test_add_func ("/editor-pane/close-asks", test_close_asks);
     g_test_add_func ("/editor-pane/save-conflict", test_save_conflict);
