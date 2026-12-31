@@ -2,7 +2,7 @@ FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates ninja-build pkg-config python3-pip gettext itstool desktop-file-utils \
-      gobject-introspection libgtk-3-dev libgail-3-dev libglib2.0-dev \
+      gobject-introspection libgtk-3-dev libgtksourceview-4-dev libgail-3-dev libglib2.0-dev \
       libgirepository1.0-dev libjson-glib-dev libcinnamon-desktop-dev libxapp-dev \
       libx11-dev libpango1.0-dev libatk1.0-dev libexif-dev libexempi-dev \
       libgsf-1-dev libpolkit-gobject-1-dev python3-gi \

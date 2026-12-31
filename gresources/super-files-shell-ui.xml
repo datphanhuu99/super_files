@@ -74,6 +74,7 @@
             <separator/>
             <menuitem name="Show Hide Extra Pane" action="Show Hide Extra Pane"/>
             <menuitem name="Show Hide Preview Pane" action="Show Hide Preview Pane"/>
+            <menuitem name="Edit In Pane" action="Edit In Pane"/>
             <menuitem name="Edit Location" action="Edit Location"/>
 		</placeholder>
 		<separator/>

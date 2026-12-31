@@ -57,6 +57,7 @@ superFilesCommon_sources = [
   'super-files-plugin-manager.c',
   'super-files-previewer.c',
   'super-files-preview-pane.c',
+  'super-files-editor-pane.c',
   'super-files-progress-info-widget.c',
   'super-files-progress-ui-handler.c',
   'super-files-properties-window.c',
@@ -106,7 +107,7 @@ if enableEmptyView
   superFilesCommon_sources += 'super-files-empty-view.c'
 endif
 
-super_files_deps = [ cinnamon, gail, glib, gtk, math,
+super_files_deps = [ cinnamon, gail, glib, gtk, gtksourceview, math,
   egg, super_files_extension, super_files_private, xapp ]
 
 if exempi_enabled

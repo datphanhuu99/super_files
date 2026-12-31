@@ -157,6 +157,7 @@ if gtk_layer_shell_enabled
 endif
 
 # make sure pango development files are installed
+gtksourceview = dependency('gtksourceview-4', version: '>=4.0')
 pango = dependency('pango', version: '>=1.44.0')
 
 enableEmptyView = get_option('empty_view')

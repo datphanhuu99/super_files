@@ -102,6 +102,10 @@ struct SuperFilesWindowDetails
         // location changes.
         GFile *secondary_pane_last_location;
 
+        /* embedded editor pane (F4) */
+        GtkWidget *editor_paned;
+        GtkWidget *editor_pane;
+
         /* preview pane */
         GtkWidget *preview_pane;
         gboolean show_preview_pane;

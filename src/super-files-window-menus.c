@@ -661,6 +661,36 @@ action_split_view_callback (GtkAction *action,
 }
 
 static void
+action_edit_in_pane_callback (GtkAction *action,
+                              gpointer user_data)
+{
+    SuperFilesWindow *window = SUPER_FILES_WINDOW (user_data);
+    SuperFilesWindowSlot *slot;
+    GList *selection;
+
+    if (SUPER_FILES_IS_DESKTOP_WINDOW (window)) {
+        return;
+    }
+    slot = super_files_window_get_active_slot (window);
+    if (slot == NULL || slot->content_view == NULL) {
+        return;
+    }
+    selection = super_files_view_get_selection (slot->content_view);
+    if (selection != NULL && selection->next == NULL) {
+        GFile *location = super_files_file_get_location (selection->data);
+        if (super_files_file_is_directory (selection->data)) {
+            super_files_window_close_editor (window);
+        } else {
+            super_files_window_edit_file (window, location);
+        }
+        g_object_unref (location);
+    } else if (selection == NULL) {
+        super_files_window_close_editor (window);
+    }
+    super_files_file_list_free (selection);
+}
+
+static void
 action_preview_pane_callback (GtkAction *action,
                               gpointer user_data)
 {
@@ -1419,6 +1449,10 @@ static const GtkActionEntry main_entries[] = {
   /* name, stock id, label */  { "Edit", NULL, N_("_Edit") },
   /* name, stock id, label */  { "View", NULL, N_("_View") },
   /* name, stock id, label */  { "Help", NULL, N_("_Help") },
+  /* name, stock id */     { SUPER_FILES_ACTION_EDIT_IN_PANE, NULL,
+  /* label, accelerator */   N_("Edit in Pane"), "F4",
+  /* tooltip */              N_("Edit the selected file in the side editor (F4 with nothing selected closes it)"),
+                             G_CALLBACK (action_edit_in_pane_callback) },
   /* name, stock id */         { "Close", "xsi-window-close-symbolic",
   /* label, accelerator */       N_("_Close"), "<control>W",
   /* tooltip */                  N_("Close this folder"),

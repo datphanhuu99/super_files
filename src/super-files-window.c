@@ -49,6 +49,7 @@
 #include "super-files-list-view.h"
 #include "super-files-statusbar.h"
 #include "super-files-preview-pane.h"
+#include "super-files-editor-pane.h"
 
 #include <eel/eel-debug.h>
 #include <eel/eel-gtk-extensions.h>
@@ -602,6 +603,7 @@ on_menu_selection_done (GtkMenuShell *menushell,
 	clear_menu_hide_delay (window);
 	window->details->menu_hide_delay_id = g_timeout_add (0, (GSourceFunc) hide_menu_on_delay, window);
 }
+static void editor_paned_allocate_cb (GtkWidget *paned, GtkAllocation *allocation, gpointer user_data);
 
 static void preview_pane_selection_changed_callback (SuperFilesView *view, SuperFilesWindow *window);
 static void slot_location_changed_callback (SuperFilesWindowSlot *slot, const char *from_uri, const char *to_uri, SuperFilesWindow *window);
@@ -783,8 +785,12 @@ super_files_window_constructed (GObject *self)
 			 TRUE, FALSE);
 	gtk_widget_show (vbox);
 
+	window->details->editor_paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
+	gtk_box_pack_start (GTK_BOX (vbox), window->details->editor_paned, TRUE, TRUE, 0);
+	gtk_widget_show (window->details->editor_paned);
+
 	window->details->secondary_paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
-	gtk_box_pack_start (GTK_BOX (vbox), window->details->secondary_paned, TRUE, TRUE, 0);
+	gtk_paned_pack1 (GTK_PANED (window->details->editor_paned), window->details->secondary_paned, TRUE, FALSE);
 	gtk_widget_show (window->details->secondary_paned);
 
 	window->details->content_paned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
@@ -800,6 +806,17 @@ super_files_window_constructed (GObject *self)
                           G_CALLBACK (preview_pane_realize_callback), window);
         g_signal_connect (window->details->secondary_paned, "notify::position",
                           G_CALLBACK (preview_pane_position_changed_callback), window);
+    }
+
+    if (!SUPER_FILES_IS_DESKTOP_WINDOW (window)) {
+        window->details->editor_pane = super_files_editor_pane_new ();
+        gtk_widget_set_no_show_all (window->details->editor_pane, TRUE);
+        gtk_paned_pack2 (GTK_PANED (window->details->editor_paned),
+                         window->details->editor_pane, FALSE, FALSE);
+        g_signal_connect (window->details->editor_paned, "size-allocate",
+                          G_CALLBACK (editor_paned_allocate_cb), window);
+        g_signal_connect_swapped (window->details->editor_pane, "close-request",
+                                  G_CALLBACK (super_files_window_close_editor), window);
     }
 
 	pane = super_files_window_pane_new (window);
@@ -1313,6 +1330,15 @@ super_files_window_key_press_event (GtkWidget *widget,
 	size_t i;
 
 	window = SUPER_FILES_WINDOW (widget);
+
+	/* Keys typed in the embedded editor go to it first, so its own shortcuts
+	 * (Ctrl+S, Ctrl+C...) win over the window accelerators. */
+	focus_widget = gtk_window_get_focus (GTK_WINDOW (widget));
+	if (window->details->editor_pane != NULL && focus_widget != NULL &&
+	    gtk_widget_is_ancestor (focus_widget, window->details->editor_pane) &&
+	    gtk_window_propagate_key_event (GTK_WINDOW (widget), event)) {
+		return TRUE;
+	}
 
 	active_slot = super_files_window_get_active_slot (window);
 	view = active_slot->content_view;
@@ -2219,10 +2245,64 @@ super_files_window_state_event (GtkWidget *widget,
 	return FALSE;
 }
 
+static void
+editor_paned_allocate_cb (GtkWidget *paned, GtkAllocation *allocation, gpointer user_data)
+{
+    SuperFilesWindow *window = user_data;
+
+    /* first allocation after the pane was shown: start at about half the width */
+    if (g_object_get_data (G_OBJECT (paned), "sf-editor-placed") == NULL &&
+        gtk_widget_get_visible (window->details->editor_pane) && allocation->width > 1) {
+        g_object_set_data (G_OBJECT (paned), "sf-editor-placed", GINT_TO_POINTER (1));
+        gtk_paned_set_position (GTK_PANED (paned), allocation->width * 55 / 100);
+    }
+}
+
+void
+super_files_window_edit_file (SuperFilesWindow *window, GFile *location)
+{
+    SuperFilesEditorPane *editor;
+
+    if (window->details->editor_pane == NULL) {
+        return;
+    }
+    editor = SUPER_FILES_EDITOR_PANE (window->details->editor_pane);
+
+    if (!gtk_widget_get_visible (window->details->editor_pane)) {
+        gtk_widget_show_all (window->details->editor_pane);
+        g_object_set_data (G_OBJECT (window->details->editor_paned), "sf-editor-placed", NULL);
+        gtk_widget_queue_resize (window->details->editor_paned);
+    }
+    super_files_editor_pane_open (editor, location);
+}
+
+gboolean
+super_files_window_editor_showing (SuperFilesWindow *window)
+{
+    return window->details->editor_pane != NULL &&
+           gtk_widget_get_visible (window->details->editor_pane);
+}
+
+gboolean
+super_files_window_close_editor (SuperFilesWindow *window)
+{
+    if (!super_files_window_editor_showing (window)) {
+        return TRUE;
+    }
+    if (!super_files_editor_pane_confirm_close (SUPER_FILES_EDITOR_PANE (window->details->editor_pane))) {
+        return FALSE;
+    }
+    gtk_widget_hide (window->details->editor_pane);
+    return TRUE;
+}
+
 static gboolean
 super_files_window_delete_event (GtkWidget *widget,
 			      GdkEventAny *event)
 {
+	if (!super_files_window_close_editor (SUPER_FILES_WINDOW (widget))) {
+		return TRUE;
+	}
 	super_files_window_close (SUPER_FILES_WINDOW (widget));
 	return FALSE;
 }
